@@ -1,0 +1,130 @@
+using System.Collections;
+using UnityEngine;
+
+namespace IsikKavanozlari.Game
+{
+    /// <summary>
+    /// Tek bir ateş böceği: parlak gövde, nefes alan ışık halesi, renk körü deseni.
+    /// Yerindeyken hafifçe salınır, hamlede kavisli bir yolla süzülerek uçar.
+    /// </summary>
+    public sealed class BugView : MonoBehaviour
+    {
+        public int ColorIndex { get; private set; }
+        public bool Flying { get; private set; }
+
+        private SpriteRenderer core, glow, pattern;
+        private Vector3 home;
+        private float phase;
+        private float alpha = 1f;
+
+        public static BugView Create(Transform parent, int color, float size, Vector3 position)
+        {
+            var go = new GameObject("Bocek");
+            go.transform.SetParent(parent, false);
+            go.transform.position = position;
+            var bug = go.AddComponent<BugView>();
+            bug.Build(color, size);
+            bug.home = position;
+            return bug;
+        }
+
+        private void Build(int color, float size)
+        {
+            ColorIndex = color;
+            phase = Random.value * 10f;
+            var c = Palette.Bugs[color % Palette.Bugs.Length];
+
+            glow = Child("Hale", ProceduralArt.SoftGlow, c, size * 2.1f, 0);
+            core = Child("Govde", ProceduralArt.Core, Color.Lerp(c, Color.white, 0.25f), size, 1);
+            pattern = Child("Desen", ProceduralArt.Pattern(color), new Color(0, 0, 0, 0.45f), size, 2);
+        }
+
+        private SpriteRenderer Child(string name, Sprite sprite, Color color, float scale, int order)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(transform, false);
+            go.transform.localScale = Vector3.one * scale;
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = sprite;
+            sr.color = color;
+            sr.sortingOrder = 10 + order;
+            return sr;
+        }
+
+        /// <summary>Böceğin durması gereken yer. Uçmuyorsa oraya yumuşakça kayar.</summary>
+        public void SetHome(Vector3 worldPos) => home = worldPos;
+
+        private void Update()
+        {
+            float t = Time.time;
+            if (!Flying)
+            {
+                var bob = new Vector3(Mathf.Sin(t * 1.3f + phase) * 0.015f, Mathf.Sin(t * 1.7f + phase) * 0.025f, 0);
+                float k = 1f - Mathf.Exp(-14f * Time.deltaTime);
+                transform.position = Vector3.Lerp(transform.position, home + bob, k);
+            }
+
+            // Hale yavaşça "nefes alır"
+            float pulse = 0.38f + 0.14f * Mathf.Sin(t * 2.1f + phase);
+            var gc = glow.color; gc.a = pulse * alpha; glow.color = gc;
+            var cc = core.color; cc.a = alpha; core.color = cc;
+            var pc = pattern.color; pc.a = 0.45f * alpha; pattern.color = pc;
+        }
+
+        /// <summary>Kavisli bir yolla hedefe uçar. delay, grup halinde uçarken sırayla kalkmak için.</summary>
+        public void FlyTo(Vector3 target, float duration, float arc, float delay = 0f, System.Action onArrive = null)
+        {
+            home = target;
+            StopAllCoroutines();
+            StartCoroutine(Fly(target, duration, arc, delay, onArrive));
+        }
+
+        private IEnumerator Fly(Vector3 target, float duration, float arc, float delay, System.Action onArrive)
+        {
+            Flying = true;
+            if (delay > 0f) yield return new WaitForSeconds(delay);
+            Vector3 start = transform.position;
+            Vector3 control = (start + target) * 0.5f + Vector3.up * arc;
+            float t = 0f;
+            while (t < 1f)
+            {
+                t += Time.deltaTime / duration;
+                float e = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t));
+                // İkinci dereceden Bezier eğrisi
+                Vector3 a = Vector3.Lerp(start, control, e);
+                Vector3 b = Vector3.Lerp(control, target, e);
+                transform.position = Vector3.Lerp(a, b, e);
+                yield return null;
+            }
+            transform.position = target;
+            Flying = false;
+            onArrive?.Invoke();
+        }
+
+        /// <summary>Bölüm sonunda gökyüzüne yükselip söner.</summary>
+        public void Release(Vector3 skyTarget, float delay)
+        {
+            StopAllCoroutines();
+            StartCoroutine(ReleaseRoutine(skyTarget, delay));
+        }
+
+        private IEnumerator ReleaseRoutine(Vector3 skyTarget, float delay)
+        {
+            Flying = true;
+            yield return new WaitForSeconds(delay);
+            Vector3 start = transform.position;
+            float t = 0f;
+            const float duration = 2.4f;
+            while (t < 1f)
+            {
+                t += Time.deltaTime / duration;
+                float e = 1f - Mathf.Pow(1f - Mathf.Clamp01(t), 2f);
+                var wobble = new Vector3(Mathf.Sin(t * 9f + phase) * 0.25f, 0, 0);
+                transform.position = Vector3.Lerp(start, skyTarget, e) + wobble;
+                alpha = 1f - Mathf.Clamp01((t - 0.55f) / 0.45f);
+                yield return null;
+            }
+            Destroy(gameObject);
+        }
+    }
+}
