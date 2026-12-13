@@ -45,11 +45,41 @@ namespace IsikKavanozlari.Game
                 pool[i].playOnAwake = false;
             }
 
-            var amb = gameObject.AddComponent<AudioSource>();
-            amb.clip = ambience;
-            amb.loop = true;
-            amb.volume = 0.28f; // meyve ve kapak seslerini bastırmasın
-            amb.Play();
+            music = gameObject.AddComponent<AudioSource>();
+            music.clip = ambience;
+            music.loop = true;
+            music.volume = 0.28f; // meyve ve kapak seslerini bastırmasın
+            music.Play();
+            music.mute = !MusicOn;
+        }
+
+        // ------------------------------------------------------------------ ayarlar
+
+        private const string MusicKey = "ayar_muzik", SfxKey = "ayar_efekt";
+        private AudioSource music;
+
+        /// <summary>Arka plan müziği açık mı? Seçim kaydedilir, oyun yeniden açılınca hatırlanır.</summary>
+        public bool MusicOn
+        {
+            get => PlayerPrefs.GetInt(MusicKey, 1) == 1;
+            set
+            {
+                PlayerPrefs.SetInt(MusicKey, value ? 1 : 0);
+                PlayerPrefs.Save();
+                if (music != null) music.mute = !value;
+            }
+        }
+
+        /// <summary>Meyve, kavanoz ve kapak sesleri açık mı? Seçim kaydedilir.</summary>
+        public bool SfxOn
+        {
+            get => PlayerPrefs.GetInt(SfxKey, 1) == 1;
+            set
+            {
+                PlayerPrefs.SetInt(SfxKey, value ? 1 : 0);
+                PlayerPrefs.Save();
+                if (!value && pool != null) foreach (var p in pool) p.Stop();
+            }
         }
 
         public void Note(int color, float volume = 0.6f, float pitch = 1f) =>
@@ -199,6 +229,7 @@ namespace IsikKavanozlari.Game
 
         private void Play(AudioClip clip, float volume, float pitch)
         {
+            if (!SfxOn) return;
             var src = pool[next];
             next = (next + 1) % pool.Length;
             src.pitch = pitch;

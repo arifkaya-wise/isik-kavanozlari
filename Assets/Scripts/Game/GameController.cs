@@ -149,6 +149,7 @@ namespace IsikKavanozlari.Game
             if (solved) return;
             if (!Input.GetMouseButtonDown(0)) return; // dokunuşlar da fare tıklaması olarak gelir
             if (OverGuiButton(Input.mousePosition)) return;
+            if (settingsOpen) return; // ayarlar açıkken oyun tahtası dokunuşları almaz
 
             var world = cam.ScreenToWorldPoint(Input.mousePosition);
             world.z = 0;
@@ -347,7 +348,15 @@ namespace IsikKavanozlari.Game
             float bw = w * 0.28f, bh = h * 0.065f, by = h - bh - h * 0.03f;
 
             GUI.Label(new Rect(w * 0.05f, h * 0.03f, w * 0.5f, bh), "Bölüm " + level, labelStyle);
-            GUI.Label(new Rect(w * 0.5f, h * 0.03f, w * 0.45f, bh), "Işık " + PlayerPrefs.GetInt(LightKey, 0), labelStyle);
+            GUI.Label(new Rect(w * 0.42f, h * 0.03f, w * 0.3f, bh), "Işık " + PlayerPrefs.GetInt(LightKey, 0), labelStyle);
+
+            settingsRect = new Rect(w * 0.70f, h * 0.03f, w * 0.26f, bh);
+            if (GUI.Button(settingsRect, settingsOpen ? "Kapat" : "Ayarlar", buttonStyle)) settingsOpen = !settingsOpen;
+            if (settingsOpen)
+            {
+                DrawSettings(w, h, bh);
+                return; // panel açıkken diğer düğmeler gizlenir
+            }
 
             undoRect = new Rect(w * 0.04f, by, bw, bh);
             jarRect = new Rect(w * 0.36f, by, bw, bh);
@@ -367,9 +376,41 @@ namespace IsikKavanozlari.Game
             if (showNext && GUI.Button(nextRect, "Sonraki bölüm", bigButtonStyle)) NextLevel();
         }
 
+        // ---------------------------------------------------------------- ayarlar
+
+        private bool settingsOpen;
+        private Rect settingsRect, panelRect;
+        private GUIStyle panelStyle, titleStyle;
+
+        /// <summary>Ses ayarları paneli: müzik ve efektler ayrı ayrı açılıp kapanır, seçim kaydedilir.</summary>
+        private void DrawSettings(float w, float h, float bh)
+        {
+            panelRect = new Rect(w * 0.1f, h * 0.26f, w * 0.8f, bh * 7.4f);
+            GUI.Box(panelRect, GUIContent.none, panelStyle);
+
+            float x = panelRect.x + panelRect.width * 0.08f, cw = panelRect.width * 0.84f;
+            float y = panelRect.y + panelRect.height * 0.07f;
+            GUI.Label(new Rect(x, y, cw, bh), "Ayarlar", titleStyle);
+
+            y += bh * 1.4f;
+            if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Müzik: " + (sound.MusicOn ? "Açık" : "Kapalı"), buttonStyle))
+                sound.MusicOn = !sound.MusicOn;
+
+            y += bh * 1.5f;
+            if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Efekt sesleri: " + (sound.SfxOn ? "Açık" : "Kapalı"), buttonStyle))
+            {
+                sound.SfxOn = !sound.SfxOn;
+                if (sound.SfxOn) sound.Note(0, 0.5f, 1f); // açılınca küçük bir örnek ses
+            }
+
+            y += bh * 1.5f;
+            if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Tamam", buttonStyle)) settingsOpen = false;
+        }
+
         private bool OverGuiButton(Vector3 screen)
         {
             var p = new Vector2(screen.x, Screen.height - screen.y); // GUI y ekseni ters
+            if (settingsRect.Contains(p) || (settingsOpen && panelRect.Contains(p))) return true;
             return undoRect.Contains(p) || jarRect.Contains(p) || restartRect.Contains(p) || (showNext && nextRect.Contains(p));
         }
 
@@ -381,6 +422,12 @@ namespace IsikKavanozlari.Game
             labelStyle.normal.textColor = Palette.UiText;
             buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = fs };
             bigButtonStyle = new GUIStyle(GUI.skin.button) { fontSize = Mathf.RoundToInt(fs * 1.4f) };
+            titleStyle = new GUIStyle(labelStyle) { fontSize = Mathf.RoundToInt(fs * 1.3f), alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
+            var bg = new Texture2D(1, 1);
+            bg.SetPixel(0, 0, new Color(1f, 1f, 1f, 0.94f));
+            bg.Apply();
+            panelStyle = new GUIStyle(GUI.skin.box);
+            panelStyle.normal.background = bg;
         }
     }
 }
