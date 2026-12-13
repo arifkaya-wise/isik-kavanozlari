@@ -64,6 +64,7 @@ namespace IsikKavanozlari.EditorTools
                 SaveWav(clip, $"Logs/sesler/{i}_{IsikKavanozlari.Game.Palette.FruitNames[i]}.wav");
             }
             SaveWav((AudioClip)lidM.Invoke(null, null), "Logs/sesler/kapak.wav");
+            SaveWav((AudioClip)type.GetMethod("Music", F).Invoke(null, null), "Logs/sesler/muzik.wav");
             if (Application.isBatchMode) EditorApplication.Exit(0);
         }
 

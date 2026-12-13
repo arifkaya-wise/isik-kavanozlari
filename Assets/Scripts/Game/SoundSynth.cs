@@ -36,7 +36,7 @@ namespace IsikKavanozlari.Game
                 notes[i] = FruitSound(i, Pentatonic[i]);
             lidClick = LidClose();
             softBump = GlassNote("tumsek", 130.81f, 0.35f, 0.35f);
-            ambience = Ambience();
+            ambience = Music();
 
             pool = new AudioSource[10];
             for (int i = 0; i < pool.Length; i++)
@@ -48,7 +48,7 @@ namespace IsikKavanozlari.Game
             var amb = gameObject.AddComponent<AudioSource>();
             amb.clip = ambience;
             amb.loop = true;
-            amb.volume = 0.35f;
+            amb.volume = 0.28f; // meyve ve kapak seslerini bastırmasın
             amb.Play();
         }
 
@@ -225,35 +225,127 @@ namespace IsikKavanozlari.Game
         }
 
         /// <summary>
-        /// 8 saniyelik kesintisiz döngü: yumuşak ped akoru ve ara sıra cırcır böceği.
-        /// Frekanslar 8 saniyede tam devir yapacak şekilde seçildi, döngüde çıt sesi olmaz.
+        /// Rahatlatıcı yaz müziği: 72 BPM, 8 ölçülük kesintisiz döngü (yaklaşık 27 saniye).
+        /// Yumuşak ped akorları, kalimba benzeri arpejler, sakin bir melodi ve hafif bas.
+        /// Akorlar Do majör içinde kalır; meyve sesleri de aynı pentatonik dizide olduğu
+        /// için oyun sesleri müzikle uyumludur. Notalar döngü sonunda başa sarılarak yazılır,
+        /// böylece döngü noktasında kesinti ya da çıt sesi olmaz. Tamamen kodla üretilir.
         /// </summary>
-        private static AudioClip Ambience()
+        private static AudioClip Music()
         {
-            const float seconds = 8f;
-            int n = (int)(Rate * seconds);
+            const float bpm = 72f;
+            const float beat = 60f / bpm, bar = beat * 4f;
+            const int bars = 8;
+            int n = (int)(Rate * bar * bars);
             var data = new float[n];
-            float[] pad = { 130.875f, 196.0f, 329.625f, 392.0f }; // C3 G3 E4 G4 (1/8 Hz'e yuvarlandı)
-            for (int i = 0; i < n; i++)
+
+            // Akor kökleri ve tonları (MIDI): Cmaj7, Am7, Fmaj7, G6, Cmaj7, Em7, Fmaj7, Gsus/G
+            int[][] chords =
+            {
+                new[] { 48, 55, 59, 64 }, new[] { 45, 52, 55, 60 }, new[] { 41, 53, 57, 64 }, new[] { 43, 55, 59, 64 },
+                new[] { 48, 55, 59, 64 }, new[] { 40, 55, 59, 62 }, new[] { 41, 53, 57, 64 }, new[] { 43, 55, 60, 62 },
+            };
+            int[] pentatonic = { 72, 74, 76, 79, 81, 84 }; // C5 D5 E5 G5 A5 C6
+            var rng = new System.Random(2024);
+
+            for (int b = 0; b < bars; b++)
+            {
+                float t0 = b * bar;
+                var ch = chords[b];
+
+                // Ped: yavaş açılıp kapanan, hafif akortsuz iki sinüs (sıcak koro hissi)
+                for (int k = 1; k < ch.Length; k++)
+                    AddNote(data, t0 - 0.3f, bar + 1.2f, Midi(ch[k]), Pad, 0.055f);
+
+                // Bas: 1. ve 3. vuruşta kök nota
+                AddNote(data, t0, beat * 2f, Midi(ch[0]), Bass, 0.16f);
+                AddNote(data, t0 + beat * 2f, beat * 2f, Midi(ch[0] + (b % 2 == 1 ? 7 : 0)), Bass, 0.12f);
+
+                // Kalimba arpeji: sekizlik notalarla akor tonları, yukarı-aşağı
+                int[] pattern = { 1, 2, 3, 2, 1, 2, 3, 2 };
+                for (int e = 0; e < 8; e++)
+                {
+                    if (e % 4 == 3 && rng.NextDouble() < 0.4) continue; // biraz nefes
+                    float swing = (e % 2 == 1) ? beat * 0.06f : 0f;
+                    AddNote(data, t0 + e * beat * 0.5f + swing, 1.6f, Midi(ch[pattern[e]] + 12), Kalimba, e == 0 ? 0.11f : 0.08f);
+                }
+
+                // Melodi: ölçü başına 2-3 uzun nota, pentatonik ve akorla uyumlu
+                int notes = b % 4 == 3 ? 1 : 2 + (rng.NextDouble() < 0.5 ? 1 : 0);
+                float[] slots = notes == 1 ? new[] { 0f } : notes == 2 ? new[] { 0f, 2f } : new[] { 0f, 1.5f, 3f };
+                for (int m = 0; m < notes; m++)
+                {
+                    int pick = pentatonic[rng.Next(pentatonic.Length)];
+                    if (m == 0) pick = NearestChordTone(pick, ch);
+                    float len = (m + 1 < notes ? slots[m + 1] - slots[m] : 4f - slots[m]) * beat;
+                    AddNote(data, t0 + slots[m] * beat + beat * 0.25f, len + 0.8f, Midi(pick), Flute, 0.07f);
+                }
+            }
+
+            // Yumuşak sınırlayıcı ve seviye
+            float peak = 0f;
+            foreach (var s in data) peak = Mathf.Max(peak, Mathf.Abs(s));
+            float gain = peak > 0f ? 0.7f / peak : 1f;
+            for (int i = 0; i < n; i++) data[i] = (float)System.Math.Tanh(data[i] * gain * 1.2f) * 0.8f;
+            return Make("muzik", data);
+        }
+
+        private delegate float Voice(float f, float t, float len);
+
+        private static float Midi(int note) => 440f * Mathf.Pow(2f, (note - 69) / 12f);
+
+        private static int NearestChordTone(int note, int[] chord)
+        {
+            int best = note, dist = 99;
+            foreach (var c in chord)
+                for (int o = -2; o <= 3; o++)
+                {
+                    int cand = c + o * 12;
+                    int d = Mathf.Abs(cand - note);
+                    if (d < dist && cand >= 67 && cand <= 86) { dist = d; best = cand; }
+                }
+            return best;
+        }
+
+        /// <summary>Notayı tampona yazar; döngü sonunu aşan kısım başa sarılır.</summary>
+        private static void AddNote(float[] data, float start, float len, float f, Voice voice, float amp)
+        {
+            int n = data.Length;
+            int s0 = Mathf.RoundToInt(start * Rate), count = (int)(len * Rate);
+            for (int i = 0; i < count; i++)
             {
                 float t = i / (float)Rate;
-                float s = 0f;
-                for (int k = 0; k < pad.Length; k++)
-                {
-                    float lfo = 0.6f + 0.4f * Mathf.Sin(2 * Mathf.PI * (0.125f * (k + 1)) * t + k);
-                    s += Mathf.Sin(2 * Mathf.PI * pad[k] * t) * lfo / (k + 1.5f);
-                }
-                // Cırcır böceği: 4.5 kHz civarı kısa titreşimler, 2 saniyede bir küçük öbek
-                float phase = t % 2f;
-                float chirp = 0f;
-                if (phase > 1.2f && phase < 1.5f)
-                {
-                    float gate = Mathf.Sin(2 * Mathf.PI * 30f * t) > 0.3f ? 1f : 0f;
-                    chirp = Mathf.Sin(2 * Mathf.PI * 4500f * t) * gate * 0.03f;
-                }
-                data[i] = s * 0.10f + chirp;
+                int idx = ((s0 + i) % n + n) % n;
+                data[idx] += voice(f, t, len) * amp;
             }
-            return Make("ambiyans", data);
+        }
+
+        private static float Pad(float f, float t, float len)
+        {
+            float env = Mathf.Clamp01(t / 0.9f) * Mathf.Clamp01((len - t) / 1.1f);
+            env = env * env * (3f - 2f * env);
+            float s = Sine(f * 0.998f, t) + Sine(f * 1.003f, t) + 0.25f * Sine(f * 2f, t);
+            return s * env * (0.85f + 0.15f * Mathf.Sin(2 * Mathf.PI * 0.3f * t));
+        }
+
+        private static float Bass(float f, float t, float len)
+        {
+            float env = Mathf.Clamp01(t / 0.02f) * Mathf.Exp(-t * 1.6f) * Mathf.Clamp01((len - t) / 0.15f);
+            return (Sine(f, t) + 0.35f * Sine(f * 2f, t) + 0.1f * Sine(f * 3f, t)) * env;
+        }
+
+        private static float Kalimba(float f, float t, float len)
+        {
+            float env = Mathf.Clamp01(t / 0.003f) * Mathf.Exp(-t * 3.2f) * Mathf.Clamp01((len - t) / 0.1f);
+            return (Sine(f, t) + 0.25f * Sine(f * 5.4f, t) * Mathf.Exp(-t * 18f) + 0.1f * Sine(f * 2f, t)) * env;
+        }
+
+        private static float Flute(float f, float t, float len)
+        {
+            float env = Mathf.Clamp01(t / 0.15f) * Mathf.Clamp01((len - t) / 0.6f);
+            float vib = 0.25f * Mathf.Sin(2 * Mathf.PI * 5f * t) * Mathf.Clamp01((t - 0.3f) / 0.4f); // faz vibratosu
+            float p = 2 * Mathf.PI * f * t + vib;
+            return (Mathf.Sin(p) + 0.2f * Mathf.Sin(2f * p) + 0.05f * Mathf.Sin(3f * p)) * env;
         }
 
         private static AudioClip Make(string name, float[] data)
