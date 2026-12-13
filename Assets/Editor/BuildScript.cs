@@ -86,6 +86,31 @@ namespace IsikKavanozlari.EditorTools
             }
         }
 
+        /// <summary>Bulut dokularını Logs/bulut{n}.png olarak kaydeder (görsel kontrol için).</summary>
+        [MenuItem("Işık Kavanozları/Bulutları kaydet")]
+        public static void ExportClouds()
+        {
+            var type = typeof(IsikKavanozlari.Game.SummerBackdrop);
+            const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+            var m = type.GetMethod("CloudPixels", F);
+            Directory.CreateDirectory("Logs");
+            for (int s = 1; s <= 3; s++)
+            {
+                var p = m.Invoke(null, new object[] { s });
+                var pt = p.GetType();
+                var px = (Color[])pt.GetField("Pixels").GetValue(p);
+                int w = (int)pt.GetField("W").GetValue(p), h = (int)pt.GetField("H").GetValue(p);
+                var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+                var sky = new Color(0.45f, 0.70f, 0.95f);
+                var o = new Color[px.Length];
+                for (int i = 0; i < px.Length; i++) o[i] = Color.Lerp(sky, new Color(px[i].r, px[i].g, px[i].b), px[i].a);
+                tex.SetPixels(o);
+                tex.Apply();
+                File.WriteAllBytes($"Logs/bulut{s}.png", tex.EncodeToPNG());
+            }
+            if (Application.isBatchMode) EditorApplication.Exit(0);
+        }
+
         [MenuItem("Işık Kavanozları/Windows için derle")]
         public static void BuildWindows()
         {

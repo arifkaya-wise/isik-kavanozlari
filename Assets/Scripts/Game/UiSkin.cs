@@ -33,7 +33,7 @@ namespace IsikKavanozlari.Game
                     float d = RoundRect(fx, fy - Shadow + lift, w, h - Shadow, radius);
                     // Gölge: biraz aşağıda, yumuşak
                     float ds = RoundRect(fx, fy - (pressed ? Shadow - 2 : 1), w, h - Shadow, radius);
-                    float shadowA = (1f - Mathf.SmoothStep(-2f, 5f, ds)) * (pressed ? 0.12f : 0.22f);
+                    float shadowA = (1f - Smooth01((ds + 2f) / 7f)) * (pressed ? 0.12f : 0.22f);
                     var c = new Color(0.10f, 0.18f, 0.10f, shadowA);
 
                     float cover = Mathf.Clamp01(0.5f - d);
@@ -89,7 +89,7 @@ namespace IsikKavanozlari.Game
                     var c = new Color(track.r, track.g, track.b, Mathf.Clamp01(0.5f - d));
                     // Topuz gölgesi ve topuz
                     float kd = Mathf.Sqrt((fx - kx) * (fx - kx) + (fy - ky + 2f) * (fy - ky + 2f)) - kr;
-                    c = Over(c, new Color(0f, 0f, 0f, (1f - Mathf.SmoothStep(-2f, 4f, kd)) * 0.25f));
+                    c = Over(c, new Color(0f, 0f, 0f, (1f - Smooth01((kd + 2f) / 6f)) * 0.25f));
                     float k = Mathf.Sqrt((fx - kx) * (fx - kx) + (fy - ky) * (fy - ky)) - kr;
                     c = Over(c, new Color(1f, 1f, 1f, Mathf.Clamp01(0.5f - k)));
                     px[y * w + x] = c;
@@ -220,6 +220,12 @@ namespace IsikKavanozlari.Game
             float c = Mathf.Cos(dirDeg * Mathf.Deg2Rad), s = Mathf.Sin(dirDeg * Mathf.Deg2Rad);
             float x = (u - cx) * c + (v - cy) * s, y = -(u - cx) * s + (v - cy) * c;
             return Triangle(x, y, 0.13f);
+        }
+
+        private static float Smooth01(float t)
+        {
+            t = Mathf.Clamp01(t);
+            return t * t * (3f - 2f * t);
         }
 
         private static Color Over(Color dst, Color src)

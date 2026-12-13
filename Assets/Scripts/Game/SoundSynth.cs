@@ -36,7 +36,8 @@ namespace IsikKavanozlari.Game
                 notes[i] = FruitSound(i, Pentatonic[i]);
             lidClick = LidClose();
             softBump = GlassNote("tumsek", 130.81f, 0.35f, 0.35f);
-            ambience = Music();
+            // Müzik uzun olduğu için ayrı iş parçacığında üretilir; oyun beklemeden açılır
+            musicTask = System.Threading.Tasks.Task.Run(MusicSamples);
 
             pool = new AudioSource[10];
             for (int i = 0; i < pool.Length; i++)
@@ -46,11 +47,26 @@ namespace IsikKavanozlari.Game
             }
 
             music = gameObject.AddComponent<AudioSource>();
-            music.clip = ambience;
             music.loop = true;
             music.volume = 0.28f; // meyve ve kapak seslerini bastırmasın
-            music.Play();
             music.mute = !MusicOn;
+        }
+
+        private System.Threading.Tasks.Task<float[]> musicTask;
+        private bool musicPaused;
+
+        private void Update()
+        {
+            if (musicTask == null || !musicTask.IsCompleted) return;
+            if (musicTask.Status == System.Threading.Tasks.TaskStatus.RanToCompletion)
+            {
+                ambience = Make("muzik", musicTask.Result);
+                music.clip = ambience;
+                music.Play();
+                if (musicPaused) music.Pause();
+            }
+            else Debug.LogException(musicTask.Exception);
+            musicTask = null;
         }
 
         // ------------------------------------------------------------------ ayarlar
@@ -73,6 +89,7 @@ namespace IsikKavanozlari.Game
         /// <summary>Oyun duraklatılınca müzik yerinde durur, devam edince kaldığı yerden sürer.</summary>
         public void SetPaused(bool paused)
         {
+            musicPaused = paused;
             if (music == null) return;
             if (paused) music.Pause();
             else music.UnPause();
@@ -270,7 +287,7 @@ namespace IsikKavanozlari.Game
         /// için oyun sesleri müzikle uyumludur. Notalar döngü sonunda başa sarılarak yazılır,
         /// böylece döngü noktasında kesinti ya da çıt sesi olmaz. Tamamen kodla üretilir.
         /// </summary>
-        private static AudioClip Music()
+        private static float[] MusicSamples()
         {
             const float bpm = 72f;
             const float beat = 60f / bpm, bar = beat * 4f;
@@ -326,8 +343,10 @@ namespace IsikKavanozlari.Game
             foreach (var s in data) peak = Mathf.Max(peak, Mathf.Abs(s));
             float gain = peak > 0f ? 0.7f / peak : 1f;
             for (int i = 0; i < n; i++) data[i] = (float)System.Math.Tanh(data[i] * gain * 1.2f) * 0.8f;
-            return Make("muzik", data);
+            return data;
         }
+
+        private static AudioClip Music() => Make("muzik", MusicSamples());
 
         private delegate float Voice(float f, float t, float len);
 
