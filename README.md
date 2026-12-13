@@ -11,7 +11,8 @@ Tasarım belgesi: [Işık Kavanozları: Oyun Tasarım Belgesi](https://claude.ai
 - Tasarım belgesindeki zorluk eğrisi (3 renkten 10 renge, her 10 bölümde bir sakin "nefes" bölümü)
 - Kavisli uçuş animasyonu, nefes alan ışık haleleri, kapak kapanışı, nazik "hayır" sallanması (kırmızı uyarı yok)
 - Kodla sentezlenen sesler: her renk pentatonik bir nota, cam tınısı, kapak tıkı, gece ambiyansı
-- Renk körü oyuncular için her renge ayrı desen
+- Her renk ayrı bir yazlık meyve (çilek, portakal, üzüm, karpuz, limon, kiraz, kivi, şeftali, yaban mersini, armut); şekiller farklı olduğu için renk körü oyuncular da ayırt edebilir
+- Beyaz arka plan, boyunlu ve vida dişli gerçekçi cam kavanozlar, metal kapak
 - Bölüm sonunda böceklerin gökyüzüne yükselmesi; kazanılan ışıkla arka plandaki ateş böcekleri çoğalır
 - Kavanozlar doldukça gökyüzünün kararması (gece döngüsü)
 - Mobilde kavanoz tamamlanınca titreşim

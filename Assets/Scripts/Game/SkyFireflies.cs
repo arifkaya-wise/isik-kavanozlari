@@ -34,7 +34,7 @@ namespace IsikKavanozlari.Game
             var sr = go.AddComponent<SpriteRenderer>();
             sr.sprite = ProceduralArt.SoftGlow;
             sr.sortingOrder = -10;
-            sr.color = Color.Lerp(Palette.Bugs[0], Color.white, Random.value * 0.4f);
+            sr.color = Palette.Bugs[Random.Range(0, Palette.Bugs.Length)];
             go.transform.localScale = Vector3.one * Random.Range(0.12f, 0.3f);
             flies.Add(sr);
             motion.Add(new Vector4(Random.Range(-1f, 1f), Random.Range(-1f, 1f), Random.value * 100f, Random.Range(0.15f, 0.4f)));

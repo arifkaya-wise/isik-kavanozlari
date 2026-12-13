@@ -12,7 +12,7 @@ namespace IsikKavanozlari.Game
         public int ColorIndex { get; private set; }
         public bool Flying { get; private set; }
 
-        private SpriteRenderer core, glow, pattern;
+        private SpriteRenderer core, glow;
         private Vector3 home;
         private float phase;
         private float alpha = 1f;
@@ -34,9 +34,8 @@ namespace IsikKavanozlari.Game
             phase = Random.value * 10f;
             var c = Palette.Bugs[color % Palette.Bugs.Length];
 
-            glow = Child("Hale", ProceduralArt.SoftGlow, c, size * 2.1f, 0);
-            core = Child("Govde", ProceduralArt.Core, Color.Lerp(c, Color.white, 0.25f), size, 1);
-            pattern = Child("Desen", ProceduralArt.Pattern(color), new Color(0, 0, 0, 0.45f), size, 2);
+            glow = Child("Hale", ProceduralArt.SoftGlow, c, size * 1.7f, 0);
+            core = Child("Meyve", ProceduralArt.Fruit(color), Color.white, size * 1.3f, 1);
         }
 
         private SpriteRenderer Child(string name, Sprite sprite, Color color, float scale, int order)
@@ -65,10 +64,9 @@ namespace IsikKavanozlari.Game
             }
 
             // Hale yavaşça "nefes alır"
-            float pulse = 0.38f + 0.14f * Mathf.Sin(t * 2.1f + phase);
+            float pulse = 0.22f + 0.08f * Mathf.Sin(t * 2.1f + phase);
             var gc = glow.color; gc.a = pulse * alpha; glow.color = gc;
             var cc = core.color; cc.a = alpha; core.color = cc;
-            var pc = pattern.color; pc.a = 0.45f * alpha; pattern.color = pc;
         }
 
         /// <summary>Kavisli bir yolla hedefe uçar. delay, grup halinde uçarken sırayla kalkmak için.</summary>

@@ -43,9 +43,11 @@ namespace IsikKavanozlari.Game
             halo.transform.localPosition = new Vector3(0, Height * 0.5f, 0);
             halo.transform.localScale = new Vector3(Width * 2.6f, Height * 1.6f, 1);
 
-            body = AddSprite("Govde", ProceduralArt.Jar(Width, Height), Palette.JarGlass, 5);
+            body = AddSprite("Govde", ProceduralArt.Jar(Width, Height), Color.white, 5);
+            // Cam parlamaları meyvelerin önünde durur, böylece meyveler gerçekten camın içinde görünür
+            AddSprite("CamParlama", ProceduralArt.JarFront(Width, Height), Color.white, 18);
 
-            lid = AddSprite("Kapak", ProceduralArt.Lid(Width * 1.04f), new Color(0.85f, 0.75f, 0.55f, 0f), 20);
+            lid = AddSprite("Kapak", ProceduralArt.Lid(Width * ProceduralArt.NeckRatio + 0.06f), new Color(1f, 1f, 1f, 0f), 20);
             lid.transform.localPosition = new Vector3(0, Height + 0.6f, 0);
         }
 

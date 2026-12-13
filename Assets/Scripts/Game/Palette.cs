@@ -2,25 +2,36 @@ using UnityEngine;
 
 namespace IsikKavanozlari.Game
 {
-    /// <summary>Gece temalı renkler. Ateş böcekleri sıcak ve doygun, arka plan koyu.</summary>
+    /// <summary>
+    /// Yaz temalı renkler. Her "renk" bir meyvedir; buradaki renk o meyvenin
+    /// ışık halesi ve kavanoz parıltısı için kullanılır. Arka plan beyaz.
+    /// Sıra ProceduralArt.Fruit ile aynıdır.
+    /// </summary>
     public static class Palette
     {
-        public static readonly Color[] Bugs =
+        public static readonly string[] FruitNames =
         {
-            new Color(1.00f, 0.82f, 0.30f), // amber
-            new Color(0.45f, 0.95f, 0.55f), // nane yeşili
-            new Color(0.40f, 0.78f, 1.00f), // gök mavisi
-            new Color(1.00f, 0.50f, 0.62f), // gül
-            new Color(0.78f, 0.58f, 1.00f), // lavanta
-            new Color(1.00f, 0.62f, 0.28f), // turuncu
-            new Color(0.35f, 0.95f, 0.92f), // turkuaz
-            new Color(0.96f, 0.96f, 0.86f), // süt beyazı
-            new Color(0.80f, 1.00f, 0.35f), // limon
-            new Color(1.00f, 0.42f, 0.90f), // fuşya
+            "Çilek", "Portakal", "Üzüm", "Karpuz", "Limon",
+            "Kiraz", "Kivi", "Şeftali", "Yaban mersini", "Armut",
         };
 
-        public static readonly Color SkyEvening = new Color(0.10f, 0.11f, 0.24f);
-        public static readonly Color SkyNight = new Color(0.03f, 0.03f, 0.10f);
-        public static readonly Color JarGlass = new Color(0.75f, 0.85f, 1.00f, 1f);
+        public static readonly Color[] Bugs =
+        {
+            new Color(0.93f, 0.20f, 0.27f), // çilek
+            new Color(1.00f, 0.58f, 0.10f), // portakal
+            new Color(0.56f, 0.27f, 0.72f), // üzüm
+            new Color(0.30f, 0.72f, 0.30f), // karpuz (kabuk yeşili)
+            new Color(1.00f, 0.86f, 0.15f), // limon
+            new Color(0.72f, 0.06f, 0.18f), // kiraz
+            new Color(0.50f, 0.70f, 0.18f), // kivi
+            new Color(1.00f, 0.66f, 0.50f), // şeftali
+            new Color(0.25f, 0.36f, 0.80f), // yaban mersini
+            new Color(0.80f, 0.84f, 0.30f), // armut
+        };
+
+        public static readonly Color SkyEvening = Color.white;
+        public static readonly Color SkyNight = Color.white;
+        public static readonly Color JarGlass = new Color(0.36f, 0.48f, 0.62f, 1f);
+        public static readonly Color UiText = new Color(0.20f, 0.22f, 0.28f, 0.95f);
     }
 }

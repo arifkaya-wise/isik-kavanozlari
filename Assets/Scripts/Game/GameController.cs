@@ -377,7 +377,7 @@ namespace IsikKavanozlari.Game
             if (labelStyle != null) return;
             int fs = Mathf.RoundToInt(Screen.height / 34f);
             labelStyle = new GUIStyle(GUI.skin.label) { fontSize = fs, alignment = TextAnchor.MiddleLeft };
-            labelStyle.normal.textColor = new Color(1f, 0.95f, 0.8f, 0.85f);
+            labelStyle.normal.textColor = Palette.UiText;
             buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = fs };
             bigButtonStyle = new GUIStyle(GUI.skin.button) { fontSize = Mathf.RoundToInt(fs * 1.4f) };
         }
