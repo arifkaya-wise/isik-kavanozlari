@@ -46,6 +46,8 @@ namespace IsikKavanozlari.Game
                 cam = go.AddComponent<Camera>();
                 go.tag = "MainCamera";
             }
+            // Sahnede kamera yoksa kodla oluşturulan kameranın kulağı da olmalı, yoksa hiç ses duyulmaz
+            if (FindAnyObjectByType<AudioListener>() == null) cam.gameObject.AddComponent<AudioListener>();
             cam.orthographic = true;
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.transform.position = new Vector3(0, 0, -10);
