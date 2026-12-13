@@ -100,7 +100,8 @@ namespace IsikKavanozlari.Game
                     {
                         // Kenara yakın cam daha kalın görünür (Fresnel benzeri)
                         float nx = Mathf.Abs(x) / half;
-                        float a = 0.05f + 0.20f * Mathf.Pow(nx, 5f);
+                        // Hafif buzlu iç kısım: arka plan ne olursa olsun meyveler net okunur
+                        float a = 0.38f + 0.20f * Mathf.Pow(nx, 5f);
                         c = new Color(glassTint.r, glassTint.g, glassTint.b, a);
                         // Kalın cam duvar
                         float wall = Mathf.Clamp01(1f - (-d) / 0.045f);

@@ -50,6 +50,8 @@ namespace IsikKavanozlari.Game
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.transform.position = new Vector3(0, 0, -10);
 
+            cam.backgroundColor = Palette.SkyEvening;
+            SummerBackdrop.Create(transform, cam);
             sound = SoundSynth.Create(transform);
             sky = SkyFireflies.Create(transform, cam);
             sky.SetCount(TargetSkyCount());

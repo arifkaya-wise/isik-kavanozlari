@@ -29,8 +29,9 @@ namespace IsikKavanozlari.Game
             new Color(0.80f, 0.84f, 0.30f), // armut
         };
 
-        public static readonly Color SkyEvening = Color.white;
-        public static readonly Color SkyNight = Color.white;
+        // Asıl arka plan SummerBackdrop'ta çizilir; bu renk yalnızca onun arkasında kalır.
+        public static readonly Color SkyEvening = new Color(0.36f, 0.66f, 0.95f);
+        public static readonly Color SkyNight = new Color(0.36f, 0.66f, 0.95f);
         public static readonly Color JarGlass = new Color(0.36f, 0.48f, 0.62f, 1f);
         public static readonly Color UiText = new Color(0.20f, 0.22f, 0.28f, 0.95f);
     }
