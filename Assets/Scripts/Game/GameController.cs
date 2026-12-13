@@ -145,11 +145,17 @@ namespace IsikKavanozlari.Game
 
         private void Update()
         {
+            // Esc (Android'de geri tuşu) menüyü açar/kapatır; çıkış onayı açıksa önce onu kapatır
+            if (Input.GetKeyDown(KeyCode.Escape))
+            {
+                if (confirmQuit) confirmQuit = false;
+                else SetPaused(!paused);
+            }
+
             UpdateSky();
-            if (solved) return;
+            if (solved || paused) return; // duraklatılmışken oyun tahtası dokunuşları almaz
             if (!Input.GetMouseButtonDown(0)) return; // dokunuşlar da fare tıklaması olarak gelir
             if (OverGuiButton(Input.mousePosition)) return;
-            if (settingsOpen) return; // ayarlar açıkken oyun tahtası dokunuşları almaz
 
             var world = cam.ScreenToWorldPoint(Input.mousePosition);
             world.z = 0;
@@ -351,11 +357,11 @@ namespace IsikKavanozlari.Game
             GUI.Label(new Rect(w * 0.42f, h * 0.03f, w * 0.3f, bh), "Işık " + PlayerPrefs.GetInt(LightKey, 0), labelStyle);
 
             settingsRect = new Rect(w * 0.70f, h * 0.03f, w * 0.26f, bh);
-            if (GUI.Button(settingsRect, settingsOpen ? "Kapat" : "Ayarlar", buttonStyle)) settingsOpen = !settingsOpen;
-            if (settingsOpen)
+            if (!paused && GUI.Button(settingsRect, "Duraklat", buttonStyle)) SetPaused(true);
+            if (paused)
             {
-                DrawSettings(w, h, bh);
-                return; // panel açıkken diğer düğmeler gizlenir
+                DrawPauseMenu(w, h, bh);
+                return; // menü açıkken diğer düğmeler gizlenir
             }
 
             undoRect = new Rect(w * 0.04f, by, bw, bh);
@@ -378,39 +384,82 @@ namespace IsikKavanozlari.Game
 
         // ---------------------------------------------------------------- ayarlar
 
-        private bool settingsOpen;
+        private bool paused, confirmQuit;
         private Rect settingsRect, panelRect;
         private GUIStyle panelStyle, titleStyle;
 
-        /// <summary>Ses ayarları paneli: müzik ve efektler ayrı ayrı açılıp kapanır, seçim kaydedilir.</summary>
-        private void DrawSettings(float w, float h, float bh)
+        /// <summary>Oyunu durdurur ya da devam ettirir: animasyonlar ve müzik donar, tahta dokunuş almaz.</summary>
+        private void SetPaused(bool value)
         {
-            panelRect = new Rect(w * 0.1f, h * 0.26f, w * 0.8f, bh * 7.4f);
+            paused = value;
+            confirmQuit = false;
+            Time.timeScale = value ? 0f : 1f;
+            sound.SetPaused(value);
+        }
+
+        // Uygulama arka plana geçince (telefonda ana ekrana dönünce) oyun kendiliğinden duraklar
+        private void OnApplicationPause(bool pause)
+        {
+            if (pause && !paused && sound != null) SetPaused(true);
+        }
+
+        /// <summary>
+        /// Duraklatma menüsü: devam et, müzik ve efekt seslerini ayrı ayrı aç/kapat,
+        /// ve onay sorarak oyundan çık.
+        /// </summary>
+        private void DrawPauseMenu(float w, float h, float bh)
+        {
+            float row = bh * 1.5f;
+            panelRect = new Rect(w * 0.1f, h * 0.22f, w * 0.8f, confirmQuit ? bh * 5.4f : bh * 8.3f);
             GUI.Box(panelRect, GUIContent.none, panelStyle);
 
             float x = panelRect.x + panelRect.width * 0.08f, cw = panelRect.width * 0.84f;
-            float y = panelRect.y + panelRect.height * 0.07f;
-            GUI.Label(new Rect(x, y, cw, bh), "Ayarlar", titleStyle);
+            float y = panelRect.y + bh * 0.5f;
 
-            y += bh * 1.4f;
+            if (confirmQuit)
+            {
+                GUI.Label(new Rect(x, y, cw, bh * 1.2f), "Oyundan çıkılsın mı?", titleStyle);
+                y += bh * 1.8f;
+                if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Evet, çık", buttonStyle)) QuitGame();
+                y += row;
+                if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Hayır, geri dön", buttonStyle)) confirmQuit = false;
+                return;
+            }
+
+            GUI.Label(new Rect(x, y, cw, bh * 1.2f), "Oyun duraklatıldı", titleStyle);
+
+            y += bh * 1.6f;
+            if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Devam et", bigButtonStyle)) SetPaused(false);
+
+            y += row;
             if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Müzik: " + (sound.MusicOn ? "Açık" : "Kapalı"), buttonStyle))
                 sound.MusicOn = !sound.MusicOn;
 
-            y += bh * 1.5f;
+            y += row;
             if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Efekt sesleri: " + (sound.SfxOn ? "Açık" : "Kapalı"), buttonStyle))
             {
                 sound.SfxOn = !sound.SfxOn;
                 if (sound.SfxOn) sound.Note(0, 0.5f, 1f); // açılınca küçük bir örnek ses
             }
 
-            y += bh * 1.5f;
-            if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Tamam", buttonStyle)) settingsOpen = false;
+            y += row;
+            if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Oyundan çık", buttonStyle)) confirmQuit = true;
+        }
+
+        private static void QuitGame()
+        {
+            PlayerPrefs.Save(); // ilerleme ve ayarlar kaybolmasın
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
         }
 
         private bool OverGuiButton(Vector3 screen)
         {
             var p = new Vector2(screen.x, Screen.height - screen.y); // GUI y ekseni ters
-            if (settingsRect.Contains(p) || (settingsOpen && panelRect.Contains(p))) return true;
+            if (settingsRect.Contains(p) || (paused && panelRect.Contains(p))) return true;
             return undoRect.Contains(p) || jarRect.Contains(p) || restartRect.Contains(p) || (showNext && nextRect.Contains(p));
         }
 

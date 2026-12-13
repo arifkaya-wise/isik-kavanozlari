@@ -70,6 +70,14 @@ namespace IsikKavanozlari.Game
             }
         }
 
+        /// <summary>Oyun duraklatılınca müzik yerinde durur, devam edince kaldığı yerden sürer.</summary>
+        public void SetPaused(bool paused)
+        {
+            if (music == null) return;
+            if (paused) music.Pause();
+            else music.UnPause();
+        }
+
         /// <summary>Meyve, kavanoz ve kapak sesleri açık mı? Seçim kaydedilir.</summary>
         public bool SfxOn
         {
