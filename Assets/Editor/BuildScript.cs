@@ -48,6 +48,43 @@ namespace IsikKavanozlari.EditorTools
             if (Application.isBatchMode) EditorApplication.Exit(0);
         }
 
+        /// <summary>Meyve ve kapak seslerini Logs/sesler klasörüne WAV olarak kaydeder (dinleyip kontrol için).</summary>
+        [MenuItem("Işık Kavanozları/Sesleri kaydet")]
+        public static void ExportSounds()
+        {
+            var type = typeof(IsikKavanozlari.Game.SoundSynth);
+            const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+            var fruit = type.GetMethod("FruitSound", F);
+            var lidM = type.GetMethod("LidClose", F);
+            var freqs = (float[])type.GetField("Pentatonic", F).GetValue(null);
+            Directory.CreateDirectory("Logs/sesler");
+            for (int i = 0; i < freqs.Length; i++)
+            {
+                var clip = (AudioClip)fruit.Invoke(null, new object[] { i, freqs[i] });
+                SaveWav(clip, $"Logs/sesler/{i}_{IsikKavanozlari.Game.Palette.FruitNames[i]}.wav");
+            }
+            SaveWav((AudioClip)lidM.Invoke(null, null), "Logs/sesler/kapak.wav");
+            if (Application.isBatchMode) EditorApplication.Exit(0);
+        }
+
+        static void SaveWav(AudioClip clip, string path)
+        {
+            var data = new float[clip.samples];
+            clip.GetData(data, 0);
+            float peak = 0f;
+            foreach (var s in data) peak = Mathf.Max(peak, Mathf.Abs(s));
+            Debug.Log($"SES {Path.GetFileName(path)} peak={peak:F3}");
+            using (var w = new BinaryWriter(File.Create(path)))
+            {
+                int bytes = data.Length * 2;
+                w.Write(System.Text.Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + bytes);
+                w.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt ")); w.Write(16); w.Write((short)1); w.Write((short)1);
+                w.Write(clip.frequency); w.Write(clip.frequency * 2); w.Write((short)2); w.Write((short)16);
+                w.Write(System.Text.Encoding.ASCII.GetBytes("data")); w.Write(bytes);
+                foreach (var s in data) w.Write((short)(Mathf.Clamp(s, -1f, 1f) * 32767));
+            }
+        }
+
         [MenuItem("Işık Kavanozları/Windows için derle")]
         public static void BuildWindows()
         {

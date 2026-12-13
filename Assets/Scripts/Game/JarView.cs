@@ -91,25 +91,83 @@ namespace IsikKavanozlari.Game
         }
 
         /// <summary>Kavanoz tamamlandı ya da (geri alma ile) açıldı.</summary>
-        public void SetCompleted(bool completed, Color color)
+        /// <param name="onContact">Kapak cama değdiği an çağrılır (kapanış sesi buradan çalar).</param>
+        public void SetCompleted(bool completed, Color color, System.Action onContact = null)
         {
             if (completed == Completed) return;
             Completed = completed;
             lightColor = color;
-            StopCoroutine(nameof(LidRoutine));
-            StartCoroutine(nameof(LidRoutine));
+            if (lidRoutine != null) StopCoroutine(lidRoutine);
+            lidRoutine = StartCoroutine(completed ? CloseLid(onContact) : OpenLid());
         }
 
-        private IEnumerator LidRoutine()
+        private Coroutine lidRoutine;
+        private Vector3 LidUp => new Vector3(0, Height + 0.6f, 0);
+        private Vector3 LidSeat => new Vector3(0, Height + 0.03f, 0);
+
+        /// <summary>
+        /// Kapak iner, cama değer, vida dişlerinde üç kez "tık" diye çevrilir ve sıkıca oturur.
+        /// Zamanlama SoundSynth.LidClose sesiyle aynıdır.
+        /// </summary>
+        private IEnumerator CloseLid(System.Action onContact)
         {
-            Vector3 up = new Vector3(0, Height + 0.6f, 0), seat = new Vector3(0, Height + 0.03f, 0);
+            var lt = lid.transform;
+            Vector3 up = LidUp, touch = LidSeat + new Vector3(0, 0.05f, 0);
             float t = 0f;
             while (t < 1f)
             {
-                t += Time.deltaTime / 0.28f;
-                float e = Completed ? Mathf.SmoothStep(0, 1, t) : 1f - Mathf.SmoothStep(0, 1, t);
-                lid.transform.localPosition = Vector3.Lerp(up, seat, e);
-                var c = lid.color; c.a = e; lid.color = c;
+                t += Time.deltaTime / 0.2f;
+                float e = Mathf.SmoothStep(0, 1, Mathf.Clamp01(t));
+                lt.localPosition = Vector3.Lerp(up, touch, e);
+                var c = lid.color; c.a = Mathf.Clamp01(e * 1.5f); lid.color = c;
+                yield return null;
+            }
+            onContact?.Invoke();
+
+            float start = Time.time;
+            float end = SoundSynth.LidThunk + 0.15f;
+            while (true)
+            {
+                float s = Time.time - start;
+                if (s >= end) break;
+                // Her vida tıkında biraz daha aşağı iner ve kısa bir çevrilme sarsıntısı yapar
+                int done = 0;
+                float twist = 0f;
+                foreach (var tick in SoundSynth.LidTicks)
+                {
+                    if (s >= tick) done++;
+                    float d = s - tick;
+                    if (d >= 0f && d < 0.06f) twist = Mathf.Sin(d / 0.06f * Mathf.PI);
+                }
+                float drop = 0.05f * (1f - done / (float)(SoundSynth.LidTicks.Length + 1));
+                float th = s - SoundSynth.LidThunk;
+                float squash = 0f;
+                if (th >= 0f) { drop = 0f; squash = Mathf.Sin(Mathf.Clamp01(th / 0.15f) * Mathf.PI) * Mathf.Exp(-th * 10f); }
+                lt.localPosition = LidSeat + new Vector3(0, drop - squash * 0.02f, 0);
+                lt.localRotation = Quaternion.Euler(0, 0, twist * 2.5f);
+                lt.localScale = new Vector3(1f + twist * 0.03f + squash * 0.05f, 1f - squash * 0.12f, 1f);
+                yield return null;
+            }
+            lt.localPosition = LidSeat;
+            lt.localRotation = Quaternion.identity;
+            lt.localScale = Vector3.one;
+        }
+
+        /// <summary>Geri almada kapak sessizce açılıp yukarı kalkar.</summary>
+        private IEnumerator OpenLid()
+        {
+            var lt = lid.transform;
+            lt.localRotation = Quaternion.identity;
+            lt.localScale = Vector3.one;
+            Vector3 from = lt.localPosition;
+            float a0 = lid.color.a;
+            float t = 0f;
+            while (t < 1f)
+            {
+                t += Time.deltaTime / 0.25f;
+                float e = Mathf.SmoothStep(0, 1, Mathf.Clamp01(t));
+                lt.localPosition = Vector3.Lerp(from, LidUp, e);
+                var c = lid.color; c.a = Mathf.Lerp(a0, 0f, e); lid.color = c;
                 yield return null;
             }
         }

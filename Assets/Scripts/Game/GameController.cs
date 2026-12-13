@@ -238,13 +238,10 @@ namespace IsikKavanozlari.Game
             var j = board.Jars[jar];
             bool complete = j.IsComplete;
             if (complete == jars[jar].Completed) return;
-            jars[jar].SetCompleted(complete, Palette.Bugs[j.Top < 0 ? 0 : j.Top]);
-            if (complete)
-            {
-                completedThisLevel++;
-                sound.Lid();
-                Haptic();
-            }
+            // Kapak cama değdiği an kapanma sesi çalar ve telefon titrer
+            jars[jar].SetCompleted(complete, Palette.Bugs[j.Top < 0 ? 0 : j.Top],
+                                   complete ? () => { sound.Lid(); Haptic(); } : (System.Action)null);
+            if (complete) completedThisLevel++;
             else completedThisLevel = Mathf.Max(0, completedThisLevel - 1);
         }
 
