@@ -106,10 +106,38 @@ namespace IsikKavanozlari.Game
         /// <summary>Kavanozları bir ya da iki sıraya dizer ve kamerayı sığdırır.</summary>
         private List<Vector3> Layout(int count, int capacity)
         {
-            int rows = count <= 5 ? 1 : 2;
-            int perRow = Mathf.CeilToInt(count / (float)rows);
+            // Ekranın üstündeki etiketler ve altındaki düğmeler için ayrılan pay (ekran yüksekliğine oran)
+            UiBands(out float topUi, out float bottomUi);
+            // Seçilen meyvelerin kavanozun üstünde bekleyeceği boşluk (en fazla 3 meyve havada bekler).
+            // En üst sıranın bekleme boşluğunun bir kısmı üst arayüz payına taşabilir (etiketler kenarda).
+            const float hoverSpace = 1.8f, topOverlap = hoverSpace * 0.6f;
+            const float sideMargin = 0.2f;
+
             float jarHeight = capacity * JarView.SlotHeight + JarView.BottomPad;
-            float rowGap = jarHeight + 2.6f; // üst sıranın altında, alt sıranın havadaki grubu için yer
+            float block = jarHeight + hoverSpace;
+            float usable = 1f - topUi - bottomUi;
+
+            // Kaç sıra olursa kavanozlar en büyük görünür? Ekran oranına göre en iyisini seç.
+            int bestRows = 1;
+            float bestSize = float.MaxValue;
+            for (int r = 1; r <= Mathf.Min(4, count); r++)
+            {
+                int pr = Mathf.CeilToInt(count / (float)r);
+                float needH = (r * block - topOverlap) / usable;
+                float needW = (pr * JarSpacing + sideMargin * 2f) / cam.aspect;
+                float size = Mathf.Max(needH, needW) * 0.5f;
+                if (size < bestSize - 0.01f) { bestSize = size; bestRows = r; }
+            }
+
+            int rows = bestRows;
+            int perRow = Mathf.CeilToInt(count / (float)rows);
+            cam.orthographicSize = bestSize;
+
+            // Kavanoz bloklarını arayüz payları arasındaki alana dikeyde ortala
+            float view = bestSize * 2f;
+            float areaTop = bestSize - topUi * view, areaBottom = -bestSize + bottomUi * view;
+            float contentH = rows * block - topOverlap;
+            float top = (areaTop + areaBottom) * 0.5f + contentH * 0.5f + topOverlap;
 
             var result = new List<Vector3>(count);
             for (int i = 0; i < count; i++)
@@ -118,13 +146,9 @@ namespace IsikKavanozlari.Game
                 int col = i % perRow;
                 int inRow = Mathf.Min(perRow, count - row * perRow);
                 float x = (col - (inRow - 1) * 0.5f) * JarSpacing;
-                float y = (rows == 1 ? -jarHeight * 0.5f : (row == 0 ? 0.4f : -rowGap + 0.4f)) - 0.3f;
+                float y = top - (row + 1) * block; // kavanozun tabanı; üstünde bekleme boşluğu kalır
                 result.Add(new Vector3(x, y, 0));
             }
-
-            float width = perRow * JarSpacing + 0.8f;
-            float height = rows * rowGap + 3.5f;
-            cam.orthographicSize = Mathf.Max(height * 0.5f, width / cam.aspect * 0.5f);
             return result;
         }
 
@@ -150,6 +174,15 @@ namespace IsikKavanozlari.Game
             {
                 if (confirmQuit) confirmQuit = false;
                 else SetPaused(!paused);
+            }
+
+            // Pencere boyutu ya da telefon yönü değişince kavanozları yeniden yerleştir
+            var screenNow = new Vector2Int(Screen.width, Screen.height);
+            if (screenNow != lastScreen)
+            {
+                bool first = lastScreen == Vector2Int.zero;
+                lastScreen = screenNow;
+                if (!first && !solved && board != null && jars.Count > 0) Relayout();
             }
 
             UpdateSky();
@@ -351,14 +384,19 @@ namespace IsikKavanozlari.Game
         {
             EnsureStyles();
             float w = Screen.width, h = Screen.height;
-            float bw = w * 0.28f, bh = h * 0.065f, by = h - bh - h * 0.03f;
+            float bh = UiUnit(), by = h - bh - h * 0.03f;
+            // Yatay ekranda düğmeler yayılmasın: genişlik sınırlı, üçlü grup ortalanır
+            float bw = Mathf.Min(w * 0.28f, bh * 4.2f), gapX = Mathf.Min(w * 0.04f, bh * 0.5f);
+            float barX = (w - (bw * 3f + gapX * 2f)) * 0.5f;
 
             // Üst: yarı saydam etiketler ve yuvarlak duraklat düğmesi
             float chipH = bh * 0.85f, top = h * 0.03f;
-            GUI.Label(new Rect(w * 0.04f, top, w * 0.3f, chipH), "Bölüm " + level, chipStyle);
-            GUI.Label(new Rect(w * 0.36f, top, w * 0.26f, chipH), "Işık " + PlayerPrefs.GetInt(LightKey, 0), chipStyle);
+            float chipW = Mathf.Min(w * 0.3f, bh * 3.2f), chipW2 = Mathf.Min(w * 0.26f, bh * 2.8f);
+            float left = Mathf.Min(w * 0.04f, bh * 0.5f);
+            GUI.Label(new Rect(left, top, chipW, chipH), "Bölüm " + level, chipStyle);
+            GUI.Label(new Rect(left + chipW + bh * 0.2f, top, chipW2, chipH), "Işık " + PlayerPrefs.GetInt(LightKey, 0), chipStyle);
 
-            settingsRect = new Rect(w * 0.96f - bh, top - (bh - chipH) * 0.5f, bh, bh);
+            settingsRect = new Rect(w - left - bh, top - (bh - chipH) * 0.5f, bh, bh);
             if (!paused && IconButton(settingsRect, iconPause, null, roundStyle, 0.42f)) SetPaused(true);
             if (paused)
             {
@@ -366,9 +404,9 @@ namespace IsikKavanozlari.Game
                 return; // menü açıkken diğer düğmeler gizlenir
             }
 
-            undoRect = new Rect(w * 0.04f, by, bw, bh);
-            jarRect = new Rect(w * 0.36f, by, bw, bh);
-            restartRect = new Rect(w * 0.68f, by, bw, bh);
+            undoRect = new Rect(barX, by, bw, bh);
+            jarRect = new Rect(barX + bw + gapX, by, bw, bh);
+            restartRect = new Rect(barX + (bw + gapX) * 2f, by, bw, bh);
 
             if (!solved)
             {
@@ -380,7 +418,8 @@ namespace IsikKavanozlari.Game
                 if (IconButton(restartRect, iconRestart, "Baştan", buttonStyle)) LoadLevel(level);
             }
 
-            nextRect = new Rect(w * 0.2f, h * 0.44f, w * 0.6f, bh * 1.3f);
+            float nw = Mathf.Min(w * 0.6f, bh * 6f);
+            nextRect = new Rect((w - nw) * 0.5f, h * 0.44f, nw, bh * 1.3f);
             if (showNext && IconButton(nextRect, iconPlayWhite, "Sonraki bölüm", bigButtonStyle)) NextLevel();
         }
 
@@ -525,8 +564,10 @@ namespace IsikKavanozlari.Game
 
         private void EnsureStyles()
         {
-            if (labelStyle != null) return;
-            int fs = Mathf.RoundToInt(Screen.height / 36f);
+            if (labelStyle != null && stylesForHeight == Screen.height) return;
+            stylesForHeight = Screen.height;
+            textStyles.Clear();
+            int fs = Mathf.RoundToInt(UiUnit() * 0.43f);
             labelStyle = new GUIStyle(GUI.skin.label) { fontSize = fs, alignment = TextAnchor.MiddleLeft };
             labelStyle.normal.textColor = Palette.UiText;
 
@@ -544,7 +585,7 @@ namespace IsikKavanozlari.Game
                 new Color(1f, 1f, 0.97f), new Color(0.93f, 0.96f, 0.88f), new Color(0.55f, 0.70f, 0.48f));
             roundStyle.padding = new RectOffset(fs / 2 + 2, fs / 2 + 2, fs / 2, fs / 2 + 4);
 
-            chipStyle = new GUIStyle(labelStyle) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, border = new RectOffset(24, 24, 24, 24) };
+            chipStyle = new GUIStyle(labelStyle) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, border = new RectOffset(18, 18, 18, 18) };
             chipStyle.normal.background = UiSkin.Chip();
             chipStyle.normal.textColor = UiSkin.TextDark;
 
@@ -567,6 +608,20 @@ namespace IsikKavanozlari.Game
             iconSpeaker = UiSkin.MakeIcon(UiSkin.Icon.Speaker, dark);
             switchOn = UiSkin.Switch(true);
             switchOff = UiSkin.Switch(false);
+        }
+
+        private int stylesForHeight;
+        private Vector2Int lastScreen;
+
+        /// <summary>Arayüzün temel ölçüsü (düğme yüksekliği, piksel). Küçük/yatay pencerede de okunur kalır.</summary>
+        private static float UiUnit() => Mathf.Max(Screen.height * 0.065f, 44f);
+
+        /// <summary>Üst etiketlerin ve alt düğmelerin kapladığı ekran oranı (kavanoz yerleşimi bunları boş bırakır).</summary>
+        private static void UiBands(out float topUi, out float bottomUi)
+        {
+            float h = Mathf.Max(1, Screen.height), bh = UiUnit();
+            topUi = (h * 0.03f + bh + 6f) / h;
+            bottomUi = (h * 0.03f + bh + 8f) / h;
         }
 
         private GUIStyle chipStyle, rowStyle, roundStyle, quitStyle, dangerStyle;

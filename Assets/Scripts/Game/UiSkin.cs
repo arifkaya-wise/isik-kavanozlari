@@ -12,7 +12,8 @@ namespace IsikKavanozlari.Game
         public static readonly Color TextDark = new Color(0.20f, 0.30f, 0.16f);
         public static readonly Color TextDanger = new Color(0.82f, 0.30f, 0.24f);
 
-        private const int Radius = 22, Shadow = 6;
+        // Köşe yarıçapı küçük tutuldu ki 9 parçalı kenarlar en küçük düğmeye (44 px) de sığsın
+        private const int Radius = 16, Shadow = 6;
         public static RectOffset Border => new RectOffset(Radius + 2, Radius + 2, Radius + 2, Radius + 2 + Shadow);
 
         // ------------------------------------------------------------------ düğme yüzeyleri

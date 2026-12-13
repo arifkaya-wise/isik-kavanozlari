@@ -70,7 +70,7 @@ namespace IsikKavanozlari.Game
 
         /// <summary>Seçilen grubun havada beklediği yer: kavanozun hemen üstü.</summary>
         public Vector3 HoverPosition(int i) =>
-            target + new Vector3(0, Height + 0.45f + SlotHeight * 0.85f * i, 0);
+            target + new Vector3(0, Height + 0.32f + SlotHeight * 0.82f * i, 0);
 
         public bool Contains(Vector3 world)
         {
