@@ -353,11 +353,13 @@ namespace IsikKavanozlari.Game
             float w = Screen.width, h = Screen.height;
             float bw = w * 0.28f, bh = h * 0.065f, by = h - bh - h * 0.03f;
 
-            GUI.Label(new Rect(w * 0.05f, h * 0.03f, w * 0.5f, bh), "Bölüm " + level, labelStyle);
-            GUI.Label(new Rect(w * 0.42f, h * 0.03f, w * 0.3f, bh), "Işık " + PlayerPrefs.GetInt(LightKey, 0), labelStyle);
+            // Üst: yarı saydam etiketler ve yuvarlak duraklat düğmesi
+            float chipH = bh * 0.85f, top = h * 0.03f;
+            GUI.Label(new Rect(w * 0.04f, top, w * 0.3f, chipH), "Bölüm " + level, chipStyle);
+            GUI.Label(new Rect(w * 0.36f, top, w * 0.26f, chipH), "Işık " + PlayerPrefs.GetInt(LightKey, 0), chipStyle);
 
-            settingsRect = new Rect(w * 0.70f, h * 0.03f, w * 0.26f, bh);
-            if (!paused && GUI.Button(settingsRect, "Duraklat", buttonStyle)) SetPaused(true);
+            settingsRect = new Rect(w * 0.96f - bh, top - (bh - chipH) * 0.5f, bh, bh);
+            if (!paused && IconButton(settingsRect, iconPause, null, roundStyle, 0.42f)) SetPaused(true);
             if (paused)
             {
                 DrawPauseMenu(w, h, bh);
@@ -371,15 +373,58 @@ namespace IsikKavanozlari.Game
             if (!solved)
             {
                 GUI.enabled = board != null && board.CanUndo;
-                if (GUI.Button(undoRect, "Geri al", buttonStyle)) Undo();
+                if (IconButton(undoRect, iconUndo, "Geri al", buttonStyle)) Undo();
                 GUI.enabled = !usedExtraJar;
-                if (GUI.Button(jarRect, "+ Kavanoz", buttonStyle)) AddJar();
+                if (IconButton(jarRect, iconPlus, "Kavanoz", buttonStyle)) AddJar();
                 GUI.enabled = true;
-                if (GUI.Button(restartRect, "Baştan", buttonStyle)) LoadLevel(level);
+                if (IconButton(restartRect, iconRestart, "Baştan", buttonStyle)) LoadLevel(level);
             }
 
-            nextRect = new Rect(w * 0.2f, h * 0.44f, w * 0.6f, h * 0.09f);
-            if (showNext && GUI.Button(nextRect, "Sonraki bölüm", bigButtonStyle)) NextLevel();
+            nextRect = new Rect(w * 0.2f, h * 0.44f, w * 0.6f, bh * 1.3f);
+            if (showNext && IconButton(nextRect, iconPlayWhite, "Sonraki bölüm", bigButtonStyle)) NextLevel();
+        }
+
+        /// <summary>
+        /// Gölgeli düğme + solda ikon + yazı. İkonu ve yazıyı kendimiz yerleştiriyoruz ki
+        /// her ekran boyutunda ikon yeterince büyük, yazı ortalı ve taşmasız olsun.
+        /// </summary>
+        private bool IconButton(Rect r, Texture icon, string text, GUIStyle style, float iconScale = 0.38f)
+        {
+            bool clicked = GUI.Button(r, GUIContent.none, style);
+            bool pressed = GUI.enabled && r.Contains(Event.current.mousePosition) && Input.GetMouseButton(0);
+            const float shadow = 6f; // dokudaki gölge payı (9 parçalı kenarda sabit piksel)
+            float cy = r.y + (r.height - shadow) * 0.5f + (pressed ? 2f : 0f);
+            float ih = r.height * iconScale;
+            var oldColor = GUI.color;
+            if (!GUI.enabled) GUI.color = new Color(oldColor.r, oldColor.g, oldColor.b, oldColor.a * 0.45f);
+
+            if (string.IsNullOrEmpty(text))
+            {
+                GUI.DrawTexture(new Rect(r.center.x - ih * 0.5f, cy - ih * 0.5f, ih, ih), icon);
+            }
+            else
+            {
+                var content = new GUIContent(text);
+                var ts = TextStyleFor(style);
+                float tw = ts.CalcSize(content).x;
+                float gap = ih * 0.3f, total = ih + gap + tw;
+                float x0 = r.center.x - total * 0.5f;
+                GUI.DrawTexture(new Rect(x0, cy - ih * 0.5f, ih, ih), icon);
+                GUI.Label(new Rect(x0 + ih + gap, cy - r.height * 0.5f, tw + 4f, r.height), content, ts);
+            }
+            GUI.color = oldColor;
+            return clicked;
+        }
+
+        private readonly Dictionary<GUIStyle, GUIStyle> textStyles = new Dictionary<GUIStyle, GUIStyle>();
+
+        private GUIStyle TextStyleFor(GUIStyle button)
+        {
+            if (textStyles.TryGetValue(button, out var s)) return s;
+            s = new GUIStyle { fontSize = button.fontSize, fontStyle = button.fontStyle, alignment = TextAnchor.MiddleLeft };
+            s.normal.textColor = button.normal.textColor;
+            textStyles[button] = s;
+            return s;
         }
 
         // ---------------------------------------------------------------- ayarlar
@@ -409,41 +454,56 @@ namespace IsikKavanozlari.Game
         /// </summary>
         private void DrawPauseMenu(float w, float h, float bh)
         {
-            float row = bh * 1.5f;
-            panelRect = new Rect(w * 0.1f, h * 0.22f, w * 0.8f, confirmQuit ? bh * 5.4f : bh * 8.3f);
+            float pw = Mathf.Min(w * 0.82f, bh * 9f);
+            panelRect = new Rect((w - pw) * 0.5f, h * 0.24f, pw, confirmQuit ? bh * 4.4f : bh * 7.6f);
             GUI.Box(panelRect, GUIContent.none, panelStyle);
 
-            float x = panelRect.x + panelRect.width * 0.08f, cw = panelRect.width * 0.84f;
-            float y = panelRect.y + bh * 0.5f;
+            float x = panelRect.x + pw * 0.09f, cw = pw * 0.82f;
+            float y = panelRect.y + bh * 0.55f;
 
             if (confirmQuit)
             {
-                GUI.Label(new Rect(x, y, cw, bh * 1.2f), "Oyundan çıkılsın mı?", titleStyle);
-                y += bh * 1.8f;
-                if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Evet, çık", buttonStyle)) QuitGame();
-                y += row;
-                if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Hayır, geri dön", buttonStyle)) confirmQuit = false;
+                GUI.Label(new Rect(x, y, cw, bh), "Oyundan çıkılsın mı?", titleStyle);
+                y += bh * 1.6f;
+                float half = (cw - bh * 0.3f) * 0.5f;
+                if (GUI.Button(new Rect(x, y, half, bh), "Hayır", buttonStyle)) confirmQuit = false;
+                if (GUI.Button(new Rect(x + half + bh * 0.3f, y, half, bh), "Evet, çık", dangerStyle)) QuitGame();
                 return;
             }
 
-            GUI.Label(new Rect(x, y, cw, bh * 1.2f), "Oyun duraklatıldı", titleStyle);
+            GUI.Label(new Rect(x, y, cw, bh), "Oyun duraklatıldı", titleStyle);
 
-            y += bh * 1.6f;
-            if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Devam et", bigButtonStyle)) SetPaused(false);
+            y += bh * 1.4f;
+            if (IconButton(new Rect(x, y, cw, bh * 1.15f), iconPlayWhite, "Devam et", bigButtonStyle))
+                SetPaused(false);
 
-            y += row;
-            if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Müzik: " + (sound.MusicOn ? "Açık" : "Kapalı"), buttonStyle))
+            // Kısa açık/kapalı anahtarları: solda ikon ve ad, sağda kaydırmalı anahtar
+            y += bh * 1.65f;
+            if (SwitchRow(new Rect(x, y, cw, bh * 0.85f), iconMusic, "Müzik", sound.MusicOn))
                 sound.MusicOn = !sound.MusicOn;
 
-            y += row;
-            if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Efekt sesleri: " + (sound.SfxOn ? "Açık" : "Kapalı"), buttonStyle))
+            y += bh * 1.1f;
+            if (SwitchRow(new Rect(x, y, cw, bh * 0.85f), iconSpeaker, "Efekt sesleri", sound.SfxOn))
             {
                 sound.SfxOn = !sound.SfxOn;
                 if (sound.SfxOn) sound.Note(0, 0.5f, 1f); // açılınca küçük bir örnek ses
             }
 
-            y += row;
-            if (GUI.Button(new Rect(x, y, cw, bh * 1.2f), "Oyundan çık", buttonStyle)) confirmQuit = true;
+            y += bh * 1.45f;
+            float qw = cw * 0.62f;
+            if (IconButton(new Rect(x + (cw - qw) * 0.5f, y, qw, bh * 0.95f), iconExit, "Oyundan çık", quitStyle))
+                confirmQuit = true;
+        }
+
+        /// <summary>Bir ayar satırı çizer; satırın herhangi bir yerine dokunmak anahtarı çevirir.</summary>
+        private bool SwitchRow(Rect r, Texture icon, string label, bool on)
+        {
+            float ih = r.height * 0.62f;
+            GUI.DrawTexture(new Rect(r.x, r.y + (r.height - ih) * 0.5f, ih, ih), icon);
+            GUI.Label(new Rect(r.x + ih * 1.45f, r.y, r.width * 0.6f, r.height), label, rowStyle);
+            float sh = r.height * 0.82f, sw = sh * 120f / 68f;
+            GUI.DrawTexture(new Rect(r.xMax - sw, r.y + (r.height - sh) * 0.5f, sw, sh), on ? switchOn : switchOff);
+            return GUI.Button(r, GUIContent.none, GUIStyle.none);
         }
 
         private static void QuitGame()
@@ -466,17 +526,70 @@ namespace IsikKavanozlari.Game
         private void EnsureStyles()
         {
             if (labelStyle != null) return;
-            int fs = Mathf.RoundToInt(Screen.height / 34f);
+            int fs = Mathf.RoundToInt(Screen.height / 36f);
             labelStyle = new GUIStyle(GUI.skin.label) { fontSize = fs, alignment = TextAnchor.MiddleLeft };
             labelStyle.normal.textColor = Palette.UiText;
-            buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = fs };
-            bigButtonStyle = new GUIStyle(GUI.skin.button) { fontSize = Mathf.RoundToInt(fs * 1.4f) };
+
+            // Açık krem düğme (koyu yeşil yazı), turuncu ana düğme (beyaz yazı), mercan "çık" düğmesi
+            var cream = MakeButtonStyle(Mathf.RoundToInt(fs * 0.85f), UiSkin.TextDark,
+                new Color(1f, 1f, 0.97f), new Color(0.93f, 0.96f, 0.88f), new Color(0.55f, 0.70f, 0.48f));
+            buttonStyle = cream;
+            quitStyle = MakeButtonStyle(Mathf.RoundToInt(fs * 0.9f), UiSkin.TextDanger,
+                new Color(1f, 1f, 0.97f), new Color(0.97f, 0.92f, 0.88f), new Color(0.85f, 0.62f, 0.55f));
+            bigButtonStyle = MakeButtonStyle(Mathf.RoundToInt(fs * 1.25f), Color.white,
+                new Color(1f, 0.66f, 0.30f), new Color(0.96f, 0.47f, 0.20f), new Color(0.80f, 0.36f, 0.12f));
+            dangerStyle = MakeButtonStyle(fs, Color.white,
+                new Color(0.98f, 0.50f, 0.42f), new Color(0.88f, 0.32f, 0.27f), new Color(0.70f, 0.22f, 0.18f));
+            roundStyle = MakeButtonStyle(fs, UiSkin.TextDark,
+                new Color(1f, 1f, 0.97f), new Color(0.93f, 0.96f, 0.88f), new Color(0.55f, 0.70f, 0.48f));
+            roundStyle.padding = new RectOffset(fs / 2 + 2, fs / 2 + 2, fs / 2, fs / 2 + 4);
+
+            chipStyle = new GUIStyle(labelStyle) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, border = new RectOffset(24, 24, 24, 24) };
+            chipStyle.normal.background = UiSkin.Chip();
+            chipStyle.normal.textColor = UiSkin.TextDark;
+
             titleStyle = new GUIStyle(labelStyle) { fontSize = Mathf.RoundToInt(fs * 1.3f), alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
-            var bg = new Texture2D(1, 1);
-            bg.SetPixel(0, 0, new Color(1f, 1f, 1f, 0.94f));
-            bg.Apply();
-            panelStyle = new GUIStyle(GUI.skin.box);
-            panelStyle.normal.background = bg;
+            titleStyle.normal.textColor = UiSkin.TextDark;
+            rowStyle = new GUIStyle(labelStyle) { fontStyle = FontStyle.Bold };
+            rowStyle.normal.textColor = UiSkin.TextDark;
+
+            panelStyle = new GUIStyle { border = UiSkin.Border };
+            panelStyle.normal.background = UiSkin.Surface(new Color(1f, 1f, 0.98f), new Color(0.96f, 0.98f, 0.93f), new Color(0.75f, 0.85f, 0.70f));
+
+            var dark = UiSkin.TextDark;
+            iconPause = UiSkin.MakeIcon(UiSkin.Icon.Pause, dark);
+            iconUndo = UiSkin.MakeIcon(UiSkin.Icon.Undo, dark);
+            iconPlus = UiSkin.MakeIcon(UiSkin.Icon.Plus, dark);
+            iconRestart = UiSkin.MakeIcon(UiSkin.Icon.Restart, dark);
+            iconPlayWhite = UiSkin.MakeIcon(UiSkin.Icon.Play, Color.white);
+            iconExit = UiSkin.MakeIcon(UiSkin.Icon.Exit, UiSkin.TextDanger);
+            iconMusic = UiSkin.MakeIcon(UiSkin.Icon.Music, dark);
+            iconSpeaker = UiSkin.MakeIcon(UiSkin.Icon.Speaker, dark);
+            switchOn = UiSkin.Switch(true);
+            switchOff = UiSkin.Switch(false);
+        }
+
+        private GUIStyle chipStyle, rowStyle, roundStyle, quitStyle, dangerStyle;
+        private Texture2D iconPause, iconUndo, iconPlus, iconRestart, iconPlayWhite, iconExit, iconMusic, iconSpeaker;
+        private Texture2D switchOn, switchOff;
+
+        private static GUIStyle MakeButtonStyle(int fontSize, Color text, Color top, Color bottom, Color edge)
+        {
+            var s = new GUIStyle
+            {
+                fontSize = fontSize,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleCenter,
+                imagePosition = ImagePosition.ImageLeft,
+                border = UiSkin.Border,
+                padding = new RectOffset(fontSize / 2, fontSize / 2, fontSize / 3, fontSize / 3 + 6),
+            };
+            s.normal.background = UiSkin.Surface(top, bottom, edge);
+            s.hover.background = UiSkin.Surface(Color.Lerp(top, Color.white, 0.25f), Color.Lerp(bottom, Color.white, 0.2f), edge);
+            s.active.background = UiSkin.Surface(bottom, Color.Lerp(bottom, Color.black, 0.08f), edge, true);
+            s.normal.textColor = s.hover.textColor = s.active.textColor = text;
+            s.active.textColor = Color.Lerp(text, Color.black, 0.1f);
+            return s;
         }
     }
 }
