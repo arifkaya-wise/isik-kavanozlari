@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 namespace IsikKavanozlari.Game
 {
@@ -101,7 +101,7 @@ namespace IsikKavanozlari.Game
 
         // ------------------------------------------------------------------ ikonlar
 
-        public enum Icon { Pause, Undo, Plus, Restart, Play, Exit, Music, Speaker }
+        public enum Icon { Pause, Undo, Plus, Restart, Play, Exit, Music, Speaker, Flower }
 
         /// <summary>64x64 ikon, verilen renkte.</summary>
         public static Texture2D MakeIcon(Icon icon, Color color)
@@ -157,6 +157,21 @@ namespace IsikKavanozlari.Game
                     float stem2 = Box(u - 0.235f, v - 0.08f, 0.025f, 0.2f, 0f);
                     float beam = Box(u + 0.085f, v - 0.21f + u * 0.13f, 0.18f, 0.05f, 0f);
                     return Mathf.Min(Mathf.Min(head1, head2), Mathf.Min(Mathf.Min(stem1, stem2), beam));
+                }
+                case Icon.Flower:
+                {
+                    // Beş taç yapraklı çiçek, sap ve yaprak
+                    float d = 1f;
+                    for (int i = 0; i < 5; i++)
+                    {
+                        float a = (90f + i * 72f) * Mathf.Deg2Rad;
+                        d = Mathf.Min(d, Ellipse(u - Mathf.Cos(a) * 0.1f, v - 0.07f - Mathf.Sin(a) * 0.1f, 0.075f, 0.075f));
+                    }
+                    d = Mathf.Max(d, -Ellipse(u, v - 0.07f, 0.045f, 0.045f));
+                    d = Mathf.Min(d, Ellipse(u, v - 0.07f, 0.025f, 0.025f));
+                    d = Mathf.Min(d, Box(u, v + 0.15f, 0.025f, 0.12f, 0.01f));
+                    d = Mathf.Min(d, Ellipse(u - 0.08f, v + 0.16f, 0.07f, 0.035f));
+                    return d;
                 }
                 default: // Speaker
                 {

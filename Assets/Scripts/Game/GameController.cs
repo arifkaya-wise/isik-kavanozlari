@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Collections.Generic;
 using IsikKavanozlari.Core;
 using UnityEngine;
@@ -60,6 +60,7 @@ namespace IsikKavanozlari.Game
             sky.SetCount(TargetSkyCount());
 
             level = PlayerPrefs.GetInt(LevelKey, 1);
+            GardenData.MigrateFromLevel(level);
             LoadLevel(level);
             sound.LevelStart();
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-fxtest") >= 0) StartCoroutine(FxTest());
@@ -197,7 +198,8 @@ namespace IsikKavanozlari.Game
             // Esc (Android'de geri tuşu) menüyü açar/kapatır; çıkış onayı açıksa önce onu kapatır
             if (Input.GetKeyDown(KeyCode.Escape))
             {
-                if (confirmQuit) confirmQuit = false;
+                if (garden != null) CloseGarden();
+                else if (confirmQuit) confirmQuit = false;
                 else SetPaused(!paused);
             }
 
@@ -211,7 +213,7 @@ namespace IsikKavanozlari.Game
             }
 
             UpdateSky();
-            if (solved || paused) return; // duraklatılmışken oyun tahtası dokunuşları almaz
+            if (solved || paused || garden != null) return; // duraklatılmışken ya da bahçedeyken tahta dokunuş almaz
             if (!Input.GetMouseButtonDown(0)) return; // dokunuşlar da fare tıklaması olarak gelir
             if (OverGuiButton(Input.mousePosition)) return;
 
@@ -348,6 +350,7 @@ namespace IsikKavanozlari.Game
                 var p = popups[i];
                 float t = (Time.time - p.Start) / life;
                 if (t >= 1f) { popups.RemoveAt(i); continue; }
+                if (t < 0f) continue; // sırası henüz gelmedi
                 var sp = cam.WorldToScreenPoint(p.World + Vector3.up * (t * 0.8f));
                 float pop = t < 0.15f ? Mathf.Lerp(0.6f, 1.15f, t / 0.15f) : Mathf.Lerp(1.15f, 1f, Mathf.Clamp01((t - 0.15f) / 0.2f));
                 float w = Screen.height * 0.4f, h = UiUnit() * 1.2f;
@@ -443,6 +446,24 @@ namespace IsikKavanozlari.Game
                 foreach (var bug in list)
                     bug.Release(new Vector3(Random.Range(-3f, 3f), top + Random.Range(0f, 2f), 0), 0.04f * n++);
 
+            // Yaz bahçesi: dolan her kavanoz kendi meyvesinin bitkisini büyütür, bölüm bir çiçek açtırır
+            var grown = new List<int>();
+            for (int i = 0; i < board.Jars.Count; i++)
+            {
+                var bj = board.Jars[i];
+                if (!bj.IsComplete || bj.Top < 0) continue;
+                if (GardenData.AddJar(bj.Top)) grown.Add(i);
+            }
+            GardenData.AddFlower();
+            float delayText = 0f;
+            foreach (int i in grown)
+            {
+                var name = GardenData.PlantName(board.Jars[i].Top);
+                var at = jars[i].transform.position + Vector3.up * (jars[i].Height + 0.5f);
+                popups.Add(new Popup { Text = name + " büyüdü!", World = at, Start = Time.time + delayText });
+                delayText += 0.35f;
+            }
+
             int gained = completedThisLevel;
             PlayerPrefs.SetInt(LightKey, PlayerPrefs.GetInt(LightKey, 0) + gained);
             PlayerPrefs.SetInt(LevelKey, level + 1);
@@ -490,11 +511,24 @@ namespace IsikKavanozlari.Game
             float chipH = bh * 0.85f, top = h * 0.03f;
             float chipW = Mathf.Min(w * 0.3f, bh * 3.2f), chipW2 = Mathf.Min(w * 0.26f, bh * 2.8f);
             float left = Mathf.Min(w * 0.04f, bh * 0.5f);
-            GUI.Label(new Rect(left, top, chipW, chipH), "Bölüm " + level, chipStyle);
-            GUI.Label(new Rect(left + chipW + bh * 0.2f, top, chipW2, chipH), "Işık " + PlayerPrefs.GetInt(LightKey, 0), chipStyle);
+            if (garden == null) GUI.Label(new Rect(left, top, chipW, chipH), "Bölüm " + level, chipStyle);
+            if (garden == null) GUI.Label(new Rect(left + chipW + bh * 0.2f, top, chipW2, chipH), "Işık " + PlayerPrefs.GetInt(LightKey, 0), chipStyle);
 
             settingsRect = new Rect(w - left - bh, top - (bh - chipH) * 0.5f, bh, bh);
+            if (garden != null)
+            {
+                DrawGardenUi(w, h, bh);
+                return;
+            }
             if (!paused && IconButton(settingsRect, iconPause, null, roundStyle, 0.42f)) SetPaused(true);
+            gardenRect = new Rect(settingsRect.x - bh * 1.2f, settingsRect.y, bh, bh);
+            if (!paused)
+            {
+                if (IconButton(gardenRect, iconFlower, null, roundStyle, 0.5f)) OpenGarden();
+                if (GardenData.HasUnseen) // görülmemiş büyüme: küçük kırmızı nokta
+                    GUI.Label(new Rect(gardenRect.xMax - bh * 0.34f, gardenRect.y + bh * 0.02f, bh * 0.3f, bh * 0.3f), GUIContent.none, badgeStyle);
+            }
+            else gardenRect = Rect.zero;
             if (paused)
             {
                 DrawPauseMenu(w, h, bh);
@@ -518,6 +552,61 @@ namespace IsikKavanozlari.Game
             float nw = Mathf.Min(w * 0.6f, bh * 6f);
             nextRect = new Rect((w - nw) * 0.5f, h * 0.44f, nw, bh * 1.3f);
             if (showNext && IconButton(nextRect, iconPlayWhite, "Sonraki bölüm", bigButtonStyle)) NextLevel();
+            gardenNextRect = new Rect((w - nw) * 0.5f, nextRect.yMax + bh * 0.35f, nw, bh);
+            if (showNext && GardenData.HasUnseen && IconButton(gardenNextRect, iconFlower, "Bahçeme bak", buttonStyle, 0.5f)) OpenGarden();
+        }
+
+        // ---------------------------------------------------------------- yaz bahçesi
+
+        private GardenView garden;
+        private Rect gardenRect, gardenNextRect, gardenBackRect;
+        private GUIStyle badgeStyle, plantLabelStyle;
+
+        private void OpenGarden()
+        {
+            if (garden != null) return;
+            Deselect();
+            boardRoot.gameObject.SetActive(false);
+            garden = GardenView.Create(transform, cam, fx, sound);
+        }
+
+        private void CloseGarden()
+        {
+            if (garden == null) return;
+            if (garden.Animating) GardenData.MarkAllSeen(); // erken çıkışta da görülmüş say
+            Destroy(garden.gameObject);
+            garden = null;
+            boardRoot.gameObject.SetActive(true);
+        }
+
+        private void DrawGardenUi(float w, float h, float bh)
+        {
+            float top = h * 0.03f, chipH = bh * 0.85f;
+            float tw = Mathf.Min(w * 0.7f, bh * 6f);
+            GUI.Label(new Rect((w - tw) * 0.5f, top, tw, chipH), "Yaz Bahçem", chipStyle);
+            float sw = Mathf.Min(w * 0.8f, bh * 7f);
+            GUI.Label(new Rect((w - sw) * 0.5f, top + chipH + bh * 0.15f, sw, chipH * 0.8f),
+                      "Büyüme " + GardenData.TotalStages + "/" + GardenData.MaxStages + "   ·   Çiçek " + GardenData.Flowers, plantLabelStyle);
+
+            // Bitki isimleri ve aşamaları
+            foreach (var l in garden.Labels())
+            {
+                float lw = Mathf.Min(w * 0.3f, bh * 3.2f), lh = bh * 0.42f;
+                var r = new Rect(l.screen.x - lw * 0.5f, l.screen.y + bh * 0.08f, lw, lh);
+                var shadow = new Rect(r.x + 1, r.y + 2, r.width, r.height);
+                GUI.color = new Color(0f, 0f, 0f, 0.55f);
+                GUI.Label(shadow, l.name, plantLabelStyle);
+                GUI.Label(new Rect(shadow.x, shadow.y + lh * 0.85f, lw, lh), l.stage, plantLabelStyle);
+                GUI.color = Color.white;
+                GUI.Label(r, l.name, plantLabelStyle);
+                GUI.color = l.st >= GardenData.MaxStage ? new Color(1f, 0.88f, 0.4f) : new Color(0.85f, 1f, 0.8f);
+                GUI.Label(new Rect(r.x, r.y + lh * 0.85f, lw, lh), l.stage, plantLabelStyle);
+                GUI.color = Color.white;
+            }
+
+            float bw = Mathf.Min(w * 0.6f, bh * 5f);
+            gardenBackRect = new Rect((w - bw) * 0.5f, h - bh * 1.15f - h * 0.03f, bw, bh * 1.15f);
+            if (IconButton(gardenBackRect, iconPlayWhite, "Oyuna dön", bigButtonStyle)) CloseGarden();
         }
 
         /// <summary>
@@ -655,7 +744,7 @@ namespace IsikKavanozlari.Game
         private bool OverGuiButton(Vector3 screen)
         {
             var p = new Vector2(screen.x, Screen.height - screen.y); // GUI y ekseni ters
-            if (settingsRect.Contains(p) || (paused && panelRect.Contains(p))) return true;
+            if (settingsRect.Contains(p) || gardenRect.Contains(p) || (paused && panelRect.Contains(p))) return true;
             return undoRect.Contains(p) || jarRect.Contains(p) || restartRect.Contains(p) || (showNext && nextRect.Contains(p));
         }
 
@@ -690,6 +779,9 @@ namespace IsikKavanozlari.Game
             titleStyle.normal.textColor = UiSkin.TextDark;
             rowStyle = new GUIStyle(labelStyle) { fontStyle = FontStyle.Bold };
             rowStyle.normal.textColor = UiSkin.TextDark;
+            badgeStyle = new GUIStyle { normal = { background = UiSkin.Surface(new Color(0.95f, 0.3f, 0.3f), new Color(0.85f, 0.2f, 0.2f), Color.white, false, 12) }, border = new RectOffset(13, 13, 13, 13) };
+            plantLabelStyle = new GUIStyle(labelStyle) { fontSize = Mathf.RoundToInt(fs * 0.72f), alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, clipping = TextClipping.Overflow };
+            plantLabelStyle.normal.textColor = Color.white;
             popupStyle = new GUIStyle(labelStyle) { fontSize = Mathf.RoundToInt(fs * 1.35f), alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
             popupStyle.normal.textColor = Color.white;
 
@@ -698,6 +790,7 @@ namespace IsikKavanozlari.Game
 
             var dark = UiSkin.TextDark;
             iconPause = UiSkin.MakeIcon(UiSkin.Icon.Pause, dark);
+            iconFlower = UiSkin.MakeIcon(UiSkin.Icon.Flower, new Color(0.85f, 0.35f, 0.45f));
             iconUndo = UiSkin.MakeIcon(UiSkin.Icon.Undo, dark);
             iconPlus = UiSkin.MakeIcon(UiSkin.Icon.Plus, dark);
             iconRestart = UiSkin.MakeIcon(UiSkin.Icon.Restart, dark);
@@ -724,7 +817,7 @@ namespace IsikKavanozlari.Game
         }
 
         private GUIStyle chipStyle, rowStyle, roundStyle, quitStyle, dangerStyle, popupStyle;
-        private Texture2D iconPause, iconUndo, iconPlus, iconRestart, iconPlayWhite, iconExit, iconMusic, iconSpeaker;
+        private Texture2D iconFlower, iconPause, iconUndo, iconPlus, iconRestart, iconPlayWhite, iconExit, iconMusic, iconSpeaker;
         private Texture2D switchOn, switchOff;
 
         private static GUIStyle MakeButtonStyle(int fontSize, Color text, Color top, Color bottom, Color edge)
