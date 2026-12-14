@@ -60,6 +60,7 @@ namespace IsikKavanozlari.Game
 
             level = PlayerPrefs.GetInt(LevelKey, 1);
             LoadLevel(level);
+            sound.LevelStart();
         }
 
         // ---------------------------------------------------------------- bölüm kurulumu
@@ -331,15 +332,11 @@ namespace IsikKavanozlari.Game
         private IEnumerator Celebrate()
         {
             solved = true;
-            yield return new WaitForSeconds(0.7f);
+            yield return new WaitForSeconds(0.6f);
 
-            // Arpej: tamamlanan her kavanozun notası sırayla
-            for (int i = 0; i < jars.Count; i++)
-            {
-                if (bugs[i].Count == 0) continue;
-                sound.Note(bugs[i][0].ColorIndex, 0.45f, 1f);
-                yield return new WaitForSeconds(0.12f);
-            }
+            // Bölüm bitti: kutlama melodisi
+            sound.LevelComplete();
+            yield return new WaitForSeconds(0.45f);
 
             // Böcekler gökyüzüne yükselir ve bahçeyi aydınlatır
             float top = cam.orthographicSize + 1f;
@@ -362,6 +359,7 @@ namespace IsikKavanozlari.Game
         {
             level = PlayerPrefs.GetInt(LevelKey, level + 1);
             LoadLevel(level);
+            sound.LevelStart();
         }
 
         private int TargetSkyCount() => Mathf.Min(70, 6 + PlayerPrefs.GetInt(LightKey, 0) / 3);

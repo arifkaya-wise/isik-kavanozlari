@@ -65,6 +65,8 @@ namespace IsikKavanozlari.EditorTools
             }
             SaveWav((AudioClip)lidM.Invoke(null, null), "Logs/sesler/kapak.wav");
             SaveWav((AudioClip)type.GetMethod("Music", F).Invoke(null, null), "Logs/sesler/muzik.wav");
+            SaveWav((AudioClip)type.GetMethod("Fanfare", F).Invoke(null, null), "Logs/sesler/bolum_bitti.wav");
+            SaveWav((AudioClip)type.GetMethod("Opening", F).Invoke(null, null), "Logs/sesler/bolum_acildi.wav");
             if (Application.isBatchMode) EditorApplication.Exit(0);
         }
 

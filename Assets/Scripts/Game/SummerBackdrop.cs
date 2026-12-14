@@ -1,25 +1,72 @@
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace IsikKavanozlari.Game
 {
     /// <summary>
-    /// Gerçekçi yaz günü arka planı: derin maviden ufukta beyazımsıya geçen gökyüzü,
-    /// yumuşak güneş ışıltısı, gürültü dokulu kabarık bulutlar, puslu uzak dağlar,
-    /// ağaç sıralı orta tepeler ve önde dokulu, otlu çimen. Uzaklaştıkça renkler
-    /// gökyüzüne karışır (atmosfer perspektifi). Tamamı kodla üretilir (lisans sorunu yok)
-    /// ve her zaman kameranın görüş alanını kaplar.
+    /// Derinlikli (2.5D) ve hareketli yaz günü arka planı. Manzara ayrı derinlik
+    /// katmanlarına bölünür: gökyüzü, puslu dağlar, ağaçlı tepeler, çayır, tek tek ağaçlar
+    /// ve ön plandaki otlar. Bakış yavaşça süzülür ve fareyi/eğimi izler; yakın katmanlar
+    /// uzaktakilerden daha çok kayar (paralaks), böylece sahne üç boyutlu görünür.
+    /// Otlar ve ağaçlar rüzgârda dalgalanır; bulutlar, kuşlar, kelebekler, polenler ve
+    /// dönen güneş ışınları sahneyi canlı tutar. Tamamı kodla üretilir (lisans sorunu yok).
     /// </summary>
     public sealed class SummerBackdrop : MonoBehaviour
     {
-        /// <summary>Ufuk çizgisinin ekranın altından oranı.</summary>
+        /// <summary>Ufuk çizgisinin sahnenin altından oranı.</summary>
         public const float Horizon = 0.40f;
 
+        private const int TH = 800;             // sahne yüksekliği (piksel)
+        private const float Over = 1.04f;       // dikey taşma payı (kayınca kenar görünmesin)
+        private const float MaxShift = 0.028f;  // en yakın katmanın en çok kayması (sahne birimi)
+        private const float Margin = 0.012f;    // rüzgâr için ek yan pay
+        private const float GroundTop = Horizon + 0.045f;
+
         private Camera cam;
-        private SpriteRenderer scene;
-        private float builtAspect;
+        private Transform root;
+        private Material spriteMat;
+        private float builtAspect, pa = 1f, pendingPa;
+        private Task<Painted[]> sceneTask;
+        private Task<Painted[]> cloudTask;
+        private readonly List<Layer> layers = new List<Layer>();
+        private Vector2 look;
+
+        // Hareketli süsler
         private readonly List<SpriteRenderer> clouds = new List<SpriteRenderer>();
         private readonly List<Vector4> cloudData = new List<Vector4>(); // x: ekran oranı, y: yükseklik, z: hız, w: boyut
+        private readonly List<Flyer> birds = new List<Flyer>();
+        private readonly List<Flyer> butterflies = new List<Flyer>();
+        private readonly List<Flyer> motes = new List<Flyer>();
+        private SpriteRenderer rays, rays2, vignette;
+
+        private sealed class Flyer
+        {
+            public SpriteRenderer R;
+            public float X, Y, Speed, Size, Phase, Seed;
+        }
+
+        private struct Painted
+        {
+            public Color[] Pixels;
+            public int W, H;
+            public float X0, Y0;     // sol alt köşe (sahne birimi)
+            public int Order, Cols, Rows;
+            public bool Ground;      // paralaks yüksekliğe göre değişir (yakın zemin)
+            public float Par;        // sabit paralaks oranı (Ground değilse)
+            public float Wind;       // rüzgâr genliği
+            public bool Sway;        // ağaç gibi tabandan sallanır (değilse çimen dalgası)
+        }
+
+        private sealed class Layer
+        {
+            public GameObject Go;
+            public Mesh Mesh;
+            public Material Mat;
+            public Vector3[] Rest, Pos;
+            public Painted Info;
+            public float Phase;
+        }
 
         public static SummerBackdrop Create(Transform parent, Camera cam)
         {
@@ -31,33 +78,23 @@ namespace IsikKavanozlari.Game
             return b;
         }
 
-        // Çizim ağır olduğu için arka planda (ayrı iş parçacıklarında) hesaplanır; oyun beklemeden açılır,
-        // hazır olana kadar kameranın gök mavisi arka plan rengi görünür.
-        private System.Threading.Tasks.Task<Painted> sceneTask;
-        private System.Threading.Tasks.Task<Painted[]> cloudTask;
-
-        private struct Painted
-        {
-            public Color[] Pixels;
-            public int W, H;
-        }
-
         private void Build()
         {
-            var sceneGo = new GameObject("Manzara");
-            sceneGo.transform.SetParent(transform, false);
-            scene = sceneGo.AddComponent<SpriteRenderer>();
-            scene.sortingOrder = -100;
-            Rebuild();
+            root = new GameObject("Derinlik").transform;
+            root.SetParent(transform, false);
 
-            cloudTask = System.Threading.Tasks.Task.Run(() => new[] { CloudPixels(1), CloudPixels(2), CloudPixels(3) });
+            // Sprite'ların varsayılan malzemesi: katman ağları da aynı gölgelendiriciyle çizilir
+            var probe = new GameObject("probe").AddComponent<SpriteRenderer>();
+            spriteMat = probe.sharedMaterial;
+            Destroy(probe.gameObject);
+
+            Rebuild();
+            cloudTask = Task.Run(() => new[] { CloudPixels(1), CloudPixels(2), CloudPixels(3) });
+
             var rnd = new System.Random(3);
             for (int i = 0; i < 5; i++)
             {
-                var go = new GameObject("Bulut");
-                go.transform.SetParent(transform, false);
-                var sr = go.AddComponent<SpriteRenderer>();
-                sr.sortingOrder = -95;
+                var sr = MakeSprite("Bulut", -105);
                 clouds.Add(sr);
                 // Yüksekteki bulutlar daha büyük ve hızlı (yakın), ufka yakınlar küçük ve yavaş (uzak)
                 float y = 0.62f + (float)rnd.NextDouble() * 0.30f;
@@ -65,16 +102,153 @@ namespace IsikKavanozlari.Game
                 cloudData.Add(new Vector4((float)rnd.NextDouble(), y, 0.002f + 0.006f * depth, 0.55f + 0.6f * depth));
                 sr.color = new Color(1f, 1f, 1f, 0.75f + 0.25f * depth);
             }
+
+            // Güneş ışınları: zıt yönlerde yavaşça dönen iki katman, ışıltılı bir parıltı verir
+            var rayTex = RaysSprite();
+            rays = MakeSprite("Isinlar", -108); rays.sprite = rayTex;
+            rays2 = MakeSprite("Isinlar2", -107); rays2.sprite = rayTex;
+
+            var birdSprite = BirdSprite();
+            for (int i = 0; i < 3; i++)
+            {
+                var sr = MakeSprite("Kus", -104);
+                sr.sprite = birdSprite;
+                birds.Add(new Flyer
+                {
+                    R = sr, X = (float)rnd.NextDouble(), Y = 0.66f + 0.18f * (float)rnd.NextDouble(),
+                    Speed = 0.018f + 0.01f * (float)rnd.NextDouble(), Size = 0.034f + 0.014f * (float)rnd.NextDouble(),
+                    Phase = (float)rnd.NextDouble() * 6f, Seed = (float)rnd.NextDouble() * 10f,
+                });
+            }
+
+            var wingColors = new[]
+            {
+                new Color(1.00f, 0.62f, 0.18f), new Color(1.00f, 0.95f, 0.55f), new Color(0.55f, 0.75f, 1.00f), new Color(1f, 1f, 1f),
+            };
+            for (int i = 0; i < 4; i++)
+            {
+                var sr = MakeSprite("Kelebek", -92);
+                sr.sprite = ButterflySprite(wingColors[i % wingColors.Length], 50 + i);
+                butterflies.Add(new Flyer
+                {
+                    R = sr, X = 0.15f + 0.7f * (float)rnd.NextDouble(), Y = 0.10f + 0.22f * (float)rnd.NextDouble(),
+                    Speed = 0.6f + 0.5f * (float)rnd.NextDouble(), Size = 0.036f + 0.010f * (float)rnd.NextDouble(),
+                    Phase = (float)rnd.NextDouble() * 6f, Seed = (float)rnd.NextDouble() * 10f,
+                });
+            }
+
+            var dot = DotSprite();
+            for (int i = 0; i < 28; i++)
+            {
+                var sr = MakeSprite("Polen", -91);
+                sr.sprite = dot;
+                motes.Add(new Flyer
+                {
+                    R = sr, X = (float)rnd.NextDouble(), Y = (float)rnd.NextDouble() * 0.75f,
+                    Speed = 0.006f + 0.01f * (float)rnd.NextDouble(), Size = 0.004f + 0.006f * (float)rnd.NextDouble(),
+                    Phase = (float)rnd.NextDouble() * 6f, Seed = (float)rnd.NextDouble() * 10f,
+                });
+            }
+
+            // Kenar kararması: hareket etmez, kameraya sabittir
+            vignette = new GameObject("Vinyet").AddComponent<SpriteRenderer>();
+            vignette.transform.SetParent(transform, false);
+            vignette.sortingOrder = -90;
+            vignette.sprite = VignetteSprite();
+        }
+
+        private SpriteRenderer MakeSprite(string name, int order)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(root, false);
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sortingOrder = order;
+            return sr;
         }
 
         private void Rebuild()
         {
             builtAspect = cam.aspect;
-            float aspect = builtAspect;
-            sceneTask = System.Threading.Tasks.Task.Run(() => ScenePixels(aspect));
+            // Görünen genişlik + iki yanda kayma ve rüzgâr payı
+            float width = builtAspect / Over + 2f * (MaxShift + Margin);
+            pendingPa = width;
+            sceneTask = Task.Run(() => PaintScene(width));
         }
 
-        private static Sprite ToSprite(Painted p, float ppu)
+        // ------------------------------------------------------------------ her kare
+
+        private void LateUpdate()
+        {
+            if (cam == null) return;
+            if (Mathf.Abs(cam.aspect - builtAspect) > 0.02f) Rebuild();
+            ApplyFinishedWork();
+
+            float h = cam.orthographicSize * 2f, w = h * cam.aspect;
+            var center = cam.transform.position;
+            transform.position = new Vector3(center.x, center.y, 5f);
+            root.localScale = Vector3.one * (h * Over);
+            if (vignette.sprite)
+            {
+                var size = vignette.sprite.bounds.size;
+                vignette.transform.localScale = new Vector3(w / size.x, h / size.y, 1f);
+            }
+
+            float t = Time.unscaledTime, dt = Time.unscaledDeltaTime;
+
+            // Bakış: kendiliğinden yavaşça süzülür, fareyi (telefonda eğimi) hafifçe izler
+            var drift = new Vector2(
+                Mathf.Sin(t * 0.13f) * 0.65f + Mathf.Sin(t * 0.051f + 1.7f) * 0.35f,
+                Mathf.Sin(t * 0.09f + 0.6f) * 0.6f);
+            var pointer = Vector2.zero;
+            if (Input.touchSupported && SystemInfo.supportsAccelerometer)
+                pointer = new Vector2(Input.acceleration.x, Input.acceleration.y + 0.5f) * 1.5f;
+            else if (Application.isFocused && Screen.width > 0)
+            {
+                var m = Input.mousePosition;
+                if (m.x >= 0 && m.y >= 0 && m.x <= Screen.width && m.y <= Screen.height)
+                    pointer = new Vector2(m.x / Screen.width * 2f - 1f, m.y / Screen.height * 2f - 1f);
+            }
+            var target = Vector2.ClampMagnitude(drift * 0.55f + pointer * 0.6f, 1f);
+            look = Vector2.Lerp(look, target, 1f - Mathf.Exp(-1.6f * dt));
+            var off = new Vector2(look.x * MaxShift, look.y * MaxShift * 0.4f);
+
+            foreach (var l in layers) UpdateLayer(l, off, t);
+            UpdateDecor(off, t, dt);
+        }
+
+        private void ApplyFinishedWork()
+        {
+            if (sceneTask != null && sceneTask.IsCompleted)
+            {
+                if (sceneTask.Status == TaskStatus.RanToCompletion)
+                {
+                    foreach (var l in layers) { Destroy(l.Mat.mainTexture); Destroy(l.Mat); Destroy(l.Mesh); Destroy(l.Go); }
+                    layers.Clear();
+                    pa = pendingPa;
+                    var rnd = new System.Random(9);
+                    foreach (var p in sceneTask.Result) layers.Add(CreateLayer(p, (float)rnd.NextDouble() * 6f));
+                }
+                else Debug.LogException(sceneTask.Exception);
+                sceneTask = null;
+            }
+            if (cloudTask != null && cloudTask.IsCompleted)
+            {
+                if (cloudTask.Status == TaskStatus.RanToCompletion)
+                {
+                    var shapes = new Sprite[cloudTask.Result.Length];
+                    for (int i = 0; i < shapes.Length; i++)
+                    {
+                        var p = cloudTask.Result[i];
+                        shapes[i] = Sprite.Create(MakeTexture(p), new Rect(0, 0, p.W, p.H), new Vector2(0.5f, 0.5f), p.W * 0.5f);
+                    }
+                    for (int i = 0; i < clouds.Count; i++) clouds[i].sprite = shapes[i % shapes.Length];
+                }
+                else Debug.LogException(cloudTask.Exception);
+                cloudTask = null;
+            }
+        }
+
+        private static Texture2D MakeTexture(Painted p)
         {
             var tex = new Texture2D(p.W, p.H, TextureFormat.RGBA32, false)
             {
@@ -82,58 +256,165 @@ namespace IsikKavanozlari.Game
                 filterMode = FilterMode.Bilinear,
             };
             tex.SetPixels(p.Pixels);
-            tex.Apply();
-            return Sprite.Create(tex, new Rect(0, 0, p.W, p.H), new Vector2(0.5f, 0.5f), ppu);
+            tex.Apply(false, true);
+            return tex;
         }
 
-        private void LateUpdate()
+        private Layer CreateLayer(Painted p, float phase)
         {
-            if (cam == null) return;
-            if (Mathf.Abs(cam.aspect - builtAspect) > 0.02f) Rebuild();
+            var go = new GameObject("Katman");
+            go.transform.SetParent(root, false);
+            var mf = go.AddComponent<MeshFilter>();
+            var mr = go.AddComponent<MeshRenderer>();
+            var mat = new Material(spriteMat) { mainTexture = MakeTexture(p) };
+            mr.sharedMaterial = mat;
+            mr.sortingOrder = p.Order;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
 
-            // Arka planda hazırlanan resimler bitince dokuya dönüştür
-            if (sceneTask != null && sceneTask.IsCompleted)
-            {
-                if (sceneTask.Status == System.Threading.Tasks.TaskStatus.RanToCompletion)
+            int cx = p.Cols, cy = p.Rows;
+            float w = p.W / (float)TH, h = p.H / (float)TH;
+            var rest = new Vector3[(cx + 1) * (cy + 1)];
+            var uv = new Vector2[rest.Length];
+            var col = new Color[rest.Length];
+            for (int j = 0; j <= cy; j++)
+                for (int i = 0; i <= cx; i++)
                 {
-                    if (scene.sprite) Destroy(scene.sprite.texture);
-                    var p = sceneTask.Result;
-                    scene.sprite = ToSprite(p, p.H);
+                    int k = j * (cx + 1) + i;
+                    rest[k] = new Vector3(p.X0 + w * i / cx - pa * 0.5f, p.Y0 + h * j / cy - 0.5f, 0f);
+                    uv[k] = new Vector2(i / (float)cx, j / (float)cy);
+                    col[k] = Color.white;
                 }
-                else Debug.LogException(sceneTask.Exception);
-                sceneTask = null;
-            }
-            if (cloudTask != null && cloudTask.IsCompleted)
-            {
-                if (cloudTask.Status == System.Threading.Tasks.TaskStatus.RanToCompletion)
+            var tris = new int[cx * cy * 6];
+            int q = 0;
+            for (int j = 0; j < cy; j++)
+                for (int i = 0; i < cx; i++)
                 {
-                    var shapes = new Sprite[cloudTask.Result.Length];
-                    for (int i = 0; i < shapes.Length; i++) shapes[i] = ToSprite(cloudTask.Result[i], cloudTask.Result[i].W * 0.5f);
-                    for (int i = 0; i < clouds.Count; i++) clouds[i].sprite = shapes[i % shapes.Length];
+                    int a = j * (cx + 1) + i, b = a + 1, c = a + cx + 1, d = c + 1;
+                    tris[q++] = a; tris[q++] = c; tris[q++] = b;
+                    tris[q++] = b; tris[q++] = c; tris[q++] = d;
                 }
-                else Debug.LogException(cloudTask.Exception);
-                cloudTask = null;
-            }
+            var mesh = new Mesh { name = "katman" };
+            mesh.MarkDynamic();
+            mesh.vertices = rest;
+            mesh.uv = uv;
+            mesh.colors = col;
+            mesh.triangles = tris;
+            mesh.bounds = new Bounds(Vector3.zero, new Vector3(1000f, 1000f, 10f));
+            mf.sharedMesh = mesh;
 
-            float h = cam.orthographicSize * 2f, w = h * cam.aspect;
-            var center = cam.transform.position;
-            transform.position = new Vector3(center.x, center.y, 5f);
+            return new Layer { Go = go, Mesh = mesh, Mat = mat, Rest = rest, Pos = (Vector3[])rest.Clone(), Info = p, Phase = phase };
+        }
 
-            if (scene.sprite)
+        /// <summary>Yakın zeminde paralaks büyük, ufka doğru küçülür (perspektif).</summary>
+        private static float GroundPar(float v) => 1f - 0.72f * Mathf.Clamp01(v / GroundTop);
+
+        /// <summary>Soldan sağa ilerleyen rüzgâr dalgaları; ara sıra sertleşen esinti.</summary>
+        private static float Gust(float x, float t)
+        {
+            float strength = 0.65f + 0.35f * Mathf.Sin(t * 0.21f);
+            float g = 0.55f * Mathf.Sin(t * 1.7f - x * 7f) + 0.30f * Mathf.Sin(t * 2.9f - x * 13f + 1.1f)
+                      + 0.15f * Mathf.Sin(t * 5.3f + x * 3f);
+            return (0.4f + 0.6f * g) * strength;
+        }
+
+        private void UpdateLayer(Layer l, Vector2 off, float t)
+        {
+            var p = l.Info;
+            float h = p.H / (float)TH;
+            for (int k = 0; k < l.Rest.Length; k++)
             {
-                var size = scene.sprite.bounds.size;
-                scene.transform.localScale = new Vector3(w / size.x, h / size.y, 1f);
+                var r = l.Rest[k];
+                float v = r.y + 0.5f, u = r.x + pa * 0.5f;
+                float par = p.Ground ? GroundPar(v) : p.Par;
+                float x = r.x + off.x * par, y = r.y + off.y * par;
+                if (p.Wind > 0f)
+                {
+                    if (p.Sway)
+                    {
+                        // Ağaç: tabanı sabit, tepesi esintiyle salınır
+                        float s = Mathf.Clamp01((v - p.Y0) / h);
+                        x += p.Wind * s * s * (0.5f * Gust(u, t) + 0.5f * Mathf.Sin(t * 1.1f + l.Phase));
+                    }
+                    else
+                    {
+                        // Çimen: yakındaki uzun otlar daha çok eğilir
+                        float near = 1f - Mathf.Clamp01(v / Horizon);
+                        x += p.Wind * (0.15f + Mathf.Pow(near, 1.2f)) * Gust(u, t);
+                    }
+                }
+                l.Pos[k] = new Vector3(x, y, 0f);
             }
+            l.Mesh.vertices = l.Pos;
+        }
 
-            float cloudScale = h * 0.13f;
+        private void UpdateDecor(Vector2 off, float t, float dt)
+        {
+            float vis = pa - 2f * (MaxShift + Margin); // görünen genişlik (sahne birimi)
+            float left = -vis * 0.5f;
+            Vector3 Place(float fx, float fy, float par) =>
+                new Vector3(left + fx * vis + off.x * par, fy - 0.5f + off.y * par, 0f);
+
             for (int i = 0; i < clouds.Count; i++)
             {
                 var d = cloudData[i];
                 d.x += d.z * Time.deltaTime;
                 if (d.x > 1.3f) d.x = -0.3f;
                 cloudData[i] = d;
-                clouds[i].transform.localPosition = new Vector3((d.x - 0.5f) * w, (d.y - 0.5f) * h, -0.1f);
-                clouds[i].transform.localScale = Vector3.one * cloudScale * d.w;
+                clouds[i].transform.localPosition = Place(d.x, d.y, 0.06f);
+                clouds[i].transform.localScale = Vector3.one * 0.125f * d.w;
+            }
+
+            // Güneş ışınları güneşle birlikte durur, yavaşça döner ve nabız gibi parlar
+            var sun = new Vector3(pa * 0.80f - pa * 0.5f + off.x * 0.04f, 0.89f - 0.5f + off.y * 0.04f, 0f);
+            rays.transform.localPosition = sun;
+            rays.transform.localRotation = Quaternion.Euler(0, 0, t * 2.2f);
+            rays.transform.localScale = Vector3.one * 1.05f;
+            rays.color = new Color(1f, 0.97f, 0.85f, 0.20f + 0.06f * Mathf.Sin(t * 0.7f));
+            rays2.transform.localPosition = sun;
+            rays2.transform.localRotation = Quaternion.Euler(0, 0, -t * 1.4f + 17f);
+            rays2.transform.localScale = Vector3.one * 0.75f;
+            rays2.color = new Color(1f, 0.98f, 0.9f, 0.14f + 0.05f * Mathf.Sin(t * 1.1f + 2f));
+
+            // Uzak kuşlar: gökyüzünde kanat çırparak süzülür
+            foreach (var b in birds)
+            {
+                b.X += b.Speed * Time.deltaTime;
+                if (b.X > 1.15f) { b.X = -0.15f; b.Y = 0.66f + 0.18f * Mathf.Repeat(b.Y * 7.31f, 1f); }
+                float y = b.Y + 0.012f * Mathf.Sin(t * 0.6f + b.Seed);
+                b.R.transform.localPosition = Place(b.X, y, 0.1f);
+                float flap = Mathf.Sin(t * 6.5f + b.Phase);
+                // Ara sıra kanatlarını açıp süzülür
+                if (Mathf.Sin(t * 0.4f + b.Seed) > 0.4f) flap = 0.55f + 0.1f * flap;
+                b.R.transform.localScale = new Vector3(b.Size, b.Size * flap, 1f);
+                b.R.color = new Color(1f, 1f, 1f, 0.75f);
+            }
+
+            // Kelebekler: çayırın üstünde dolaşır, kanatları hızla açılıp kapanır
+            foreach (var f in butterflies)
+            {
+                float s = t * 0.25f * f.Speed + f.Seed;
+                float x = Mathf.Repeat(f.X + 0.22f * Mathf.Sin(s * 1.3f) + 0.08f * Mathf.Sin(s * 3.7f + 1f), 1f);
+                float y = f.Y + 0.05f * Mathf.Sin(s * 2.1f + 0.5f) + 0.012f * Mathf.Sin(t * 5f + f.Phase);
+                var pos = Place(x, y, 0.85f);
+                float dir = Mathf.Cos(s * 1.3f) >= 0f ? 1f : -1f;
+                float flap = 0.25f + 0.75f * Mathf.Abs(Mathf.Sin(t * 13f + f.Phase));
+                f.R.transform.localPosition = pos;
+                f.R.transform.localScale = new Vector3(f.Size * flap * dir, f.Size, 1f);
+                f.R.transform.localRotation = Quaternion.Euler(0, 0, 10f * Mathf.Sin(t * 2f + f.Phase));
+            }
+
+            // Polenler: rüzgârla yükselip savrulan, parıldayan küçük ışık zerreleri
+            foreach (var m in motes)
+            {
+                m.Y += m.Speed * Time.deltaTime;
+                m.X += (0.01f + 0.02f * Gust(m.X * vis, t)) * Time.deltaTime;
+                if (m.Y > 0.8f || m.X > 1.05f) { m.Y = 0f; m.X = Mathf.Repeat(m.X + 0.37f, 1f); }
+                float wob = 0.006f * Mathf.Sin(t * 1.3f + m.Phase);
+                m.R.transform.localPosition = Place(m.X + wob, m.Y, 0.9f);
+                m.R.transform.localScale = Vector3.one * m.Size;
+                float fade = Mathf.Clamp01(m.Y / 0.08f) * Mathf.Clamp01((0.8f - m.Y) / 0.15f);
+                m.R.color = new Color(1f, 0.97f, 0.8f, fade * (0.35f + 0.3f * Mathf.Sin(t * 2.3f + m.Seed)));
             }
         }
 
@@ -177,237 +458,278 @@ namespace IsikKavanozlari.Game
             }
         }
 
+        // ------------------------------------------------------------------ tuval
+
+        /// <summary>Sahnenin bir dikdörtgen parçası; saydamlıklı boyama ("üstüne" karışım).</summary>
+        private sealed class Canvas
+        {
+            public readonly Color[] Px;
+            public readonly int W, H;
+            public readonly float X0, Y0;
+
+            public Canvas(float x0, float y0, float w, float h, Color clear)
+            {
+                X0 = x0; Y0 = y0;
+                W = Mathf.Max(4, Mathf.CeilToInt(w * TH));
+                H = Mathf.Max(4, Mathf.CeilToInt(h * TH));
+                Px = new Color[W * H];
+                // Saydam piksellerin rengi de anlamlı olsun: kenarlarda koyu hare oluşmaz
+                for (int i = 0; i < Px.Length; i++) Px[i] = clear;
+            }
+
+            public float U(int x) => X0 + (x + 0.5f) / TH;
+            public float V(int y) => Y0 + (y + 0.5f) / TH;
+
+            public void Fill(System.Func<float, float, Color> f)
+            {
+                Parallel.For(0, H, y =>
+                {
+                    float v = V(y);
+                    for (int x = 0; x < W; x++) Px[y * W + x] = f(U(x), v);
+                });
+            }
+
+            public void Over(int x, int y, Color c, float a)
+            {
+                if (x < 0 || y < 0 || x >= W || y >= H || a <= 0f) return;
+                int i = y * W + x;
+                var d = Px[i];
+                float k = d.a * (1f - a), oa = a + k;
+                if (oa <= 0f) return;
+                Px[i] = new Color((c.r * a + d.r * k) / oa, (c.g * a + d.g * k) / oa, (c.b * a + d.b * k) / oa, oa);
+            }
+
+            public Painted ToPainted(int order, int cols, int rows) =>
+                new Painted { Pixels = Px, W = W, H = H, X0 = X0, Y0 = Y0, Order = order, Cols = cols, Rows = rows };
+        }
+
         // ------------------------------------------------------------------ manzara
 
         private static readonly Color Zenith = new Color(0.20f, 0.46f, 0.84f);
         private static readonly Color SkyMid = new Color(0.45f, 0.70f, 0.95f);
         private static readonly Color HorizonSky = new Color(0.86f, 0.92f, 0.96f);
         private static readonly Color SunWarm = new Color(1.00f, 0.95f, 0.80f);
+        private static readonly Color Haze = Color.Lerp(HorizonSky, SkyMid, 0.15f);
 
-        private static Painted ScenePixels(float aspect)
+        private static Painted[] PaintScene(float pa)
         {
-            int th = 800, tw = Mathf.Max(64, Mathf.RoundToInt(th * aspect));
-            var px = new Color[tw * th];
-            float pix = 1f / th;
+            const float pix = 1f / TH;
             var n = new Noise(7);
-            float sunX = aspect * 0.80f, sunY = 0.89f;
+            float sunX = pa * 0.80f, sunY = 0.89f;
+            var result = new List<Painted>();
 
-            // Her satır bağımsız: tüm işlemci çekirdeklerinde paralel hesaplanır
-            System.Threading.Tasks.Parallel.For(0, th, y =>
+            // --- 1. Gökyüzü: ufukta açık, yukarıda derin mavi; güneşe doğru ılık ışıltı
+            var sky = new Canvas(0f, Horizon - 0.05f, pa, 1f - (Horizon - 0.05f), Color.white);
+            sky.Fill((u, v) =>
             {
-                float v = (y + 0.5f) * pix;
-                for (int x = 0; x < tw; x++)
+                float s = Mathf.Clamp01((v - Horizon + 0.02f) / (1f - Horizon));
+                var c = s < 0.35f
+                    ? Color.Lerp(HorizonSky, SkyMid, Smooth01(s / 0.35f))
+                    : Color.Lerp(SkyMid, Zenith, Mathf.Pow((s - 0.35f) / 0.65f, 0.9f));
+                float sx = u - sunX, sy = v - sunY;
+                float sd = Mathf.Sqrt(sx * sx + sy * sy);
+                float glow = Mathf.Exp(-sd * 3.2f) * 0.45f + Mathf.Exp(-sd * 14f) * 0.55f;
+                c = Color.Lerp(c, SunWarm, Mathf.Clamp01(glow));
+                float cirrus = n.Fbm(u * 3f, v * 14f, 4);
+                c = Color.Lerp(c, Color.white, Mathf.Clamp01((cirrus - 0.58f) * 1.6f) * 0.25f * s);
+                float disk = Mathf.Clamp01(1f - (sd - 0.045f) / 0.006f);
+                c = Color.Lerp(c, new Color(1f, 0.99f, 0.93f), disk);
+                c.a = 1f;
+                return c;
+            });
+            var skyP = sky.ToPainted(-110, 1, 1); skyP.Par = 0.04f;
+            result.Add(skyP);
+
+            // --- 2. Uzak dağlar: mavimsi, çok puslu
+            var mountains = new Canvas(0f, Horizon - 0.06f, pa, 0.26f, Haze);
+            mountains.Fill((u, v) =>
+            {
+                float m = Horizon + 0.065f + 0.07f * n.Fbm(u * 2.2f + 3f, 0.5f, 5);
+                float shade = n.Fbm(u * 12f, v * 30f, 3);
+                var mount = new Color(0.46f, 0.58f, 0.70f) * (0.9f + 0.2f * shade);
+                float slope = n.Fbm(u * 2.2f + 3.02f, 0.5f, 5) - n.Fbm(u * 2.2f + 2.98f, 0.5f, 5);
+                mount = Color.Lerp(mount, new Color(0.70f, 0.78f, 0.86f), Mathf.Clamp01(slope * 20f) * 0.35f);
+                var c = Color.Lerp(mount, Haze, 0.55f);
+                c.a = 1f - EdgeAA(v, m, pix);
+                return c;
+            });
+            var mP = mountains.ToPainted(-102, 1, 1); mP.Par = 0.12f;
+            result.Add(mP);
+
+            // --- 3. Orta tepeler ve üzerlerinde ağaç sıraları
+            var hills = new Canvas(0f, Horizon - 0.05f, pa, 0.16f, new Color(0.4f, 0.55f, 0.3f));
+            hills.Fill((u, v) =>
+            {
+                float hill = Horizon + 0.04f + 0.035f * n.Fbm(u * 3.5f + 11f, 1.5f, 4);
+                float treeMask = Mathf.Clamp01((n.Fbm(u * 4f + 40f, 2f, 3) - 0.45f) * 6f);
+                float trees = hill + treeMask * (0.012f + 0.014f * n.Fbm(u * 90f, 3f, 3));
+                Color col;
+                if (v > hill - 0.002f)
                 {
-                    float u = (x + 0.5f) * pix;
-
-                    // --- Gökyüzü: ufukta açık, yukarıda derin mavi; güneşe doğru ılık ışıltı
-                    float s = Mathf.Clamp01((v - Horizon + 0.02f) / (1f - Horizon));
-                    var sky = s < 0.35f
-                        ? Color.Lerp(HorizonSky, SkyMid, Mathf.SmoothStep(0f, 1f, s / 0.35f))
-                        : Color.Lerp(SkyMid, Zenith, Mathf.Pow((s - 0.35f) / 0.65f, 0.9f));
-                    float sx = u - sunX, sy = v - sunY;
-                    float sd = Mathf.Sqrt(sx * sx + sy * sy);
-                    float glow = Mathf.Exp(-sd * 3.2f) * 0.45f + Mathf.Exp(-sd * 14f) * 0.55f;
-                    sky = Color.Lerp(sky, SunWarm, Mathf.Clamp01(glow));
-                    // Çok ince, yüksek ince bulut (sirrus) dokusu
-                    float cirrus = n.Fbm(u * 3f, v * 14f, 4);
-                    sky = Color.Lerp(sky, Color.white, Mathf.Clamp01((cirrus - 0.58f) * 1.6f) * 0.25f * s);
-                    // Güneş diski (yumuşak kenarlı)
-                    float disk = Mathf.Clamp01(1f - (sd - 0.045f) / 0.006f);
-                    var c = Color.Lerp(sky, new Color(1f, 0.99f, 0.93f), disk);
-
-                    // Ufka yakın pus rengi: uzaktaki her şey buna karışır
-                    var haze = Color.Lerp(HorizonSky, SkyMid, 0.15f);
-
-                    // --- Uzak dağlar: mavimsi, çok puslu
-                    float m = Horizon + 0.085f + 0.07f * n.Fbm(u * 2.2f + 3f, 0.5f, 5) - 0.02f;
-                    if (v < m)
-                    {
-                        float shade = n.Fbm(u * 12f, v * 30f, 3);
-                        var mount = new Color(0.46f, 0.58f, 0.70f) * (0.9f + 0.2f * shade);
-                        // Güneş tarafı yamaçlar daha açık
-                        float slope = n.Fbm(u * 2.2f + 3.02f, 0.5f, 5) - n.Fbm(u * 2.2f + 2.98f, 0.5f, 5);
-                        mount = Color.Lerp(mount, new Color(0.70f, 0.78f, 0.86f), Mathf.Clamp01(slope * 20f) * 0.35f);
-                        c = Lerp(Color.Lerp(mount, haze, 0.55f), c, EdgeAA(v, m, pix));
-                    }
-
-                    // --- Orta tepeler ve üzerlerinde ağaç sıraları
-                    float hill = Horizon + 0.04f + 0.035f * n.Fbm(u * 3.5f + 11f, 1.5f, 4);
-                    float treeMask = Mathf.Clamp01((n.Fbm(u * 4f + 40f, 2f, 3) - 0.45f) * 6f);
-                    float trees = hill + treeMask * (0.012f + 0.014f * n.Fbm(u * 90f, 3f, 3));
-                    if (v < trees)
-                    {
-                        Color col;
-                        if (v > hill - 0.002f)
-                        {
-                            // Ağaç tepeleri: koyu yeşil, güneş tarafı açık, yapraklı doku
-                            float leaf = n.Fbm(u * 140f, v * 140f, 3);
-                            col = Color.Lerp(new Color(0.14f, 0.28f, 0.15f), new Color(0.32f, 0.48f, 0.24f), leaf);
-                        }
-                        else
-                        {
-                            float field = n.Fbm(u * 18f, v * 60f, 4);
-                            col = Color.Lerp(new Color(0.40f, 0.56f, 0.30f), new Color(0.56f, 0.66f, 0.36f), field);
-                            // Uzak tarla şeritleri
-                            float strip = Mathf.Sin((u * 9f + v * 40f) + n.Fbm(u * 3f, v * 3f) * 6f);
-                            col *= 1f + 0.05f * strip;
-                        }
-                        col.a = 1f;
-                        c = Lerp(Color.Lerp(col, haze, 0.32f), c, EdgeAA(v, trees, pix));
-                    }
-
-                    // --- Ön çayır: dokulu çimen, aşağı doğru koyu ve canlı
-                    float field2 = Horizon + 0.012f + 0.012f * n.Fbm(u * 2.5f + 70f, 4f, 3);
-                    if (v < field2)
-                    {
-                        float depth = Mathf.Clamp01(v / field2); // 0 = en yakın (alt), 1 = ufuk
-                        var near = new Color(0.22f, 0.46f, 0.14f);
-                        var far = new Color(0.52f, 0.68f, 0.32f);
-                        var g = Color.Lerp(near, far, Mathf.Pow(depth, 0.8f));
-                        // Perspektifle küçülen çimen dokusu
-                        float scale = Mathf.Lerp(60f, 260f, depth);
-                        float tex = n.Fbm(u * scale, v * scale * 3f, 4);
-                        float patch = n.Fbm(u * 6f + 5f, v * 10f, 3);
-                        g *= 0.82f + 0.32f * tex;
-                        g = Color.Lerp(g, new Color(0.62f, 0.72f, 0.30f), Mathf.Clamp01((patch - 0.55f) * 2.5f) * 0.35f);
-                        // Güneşten gelen ılık ışık (sağ üst)
-                        g = Color.Lerp(g, new Color(0.80f, 0.85f, 0.45f), Mathf.Clamp01(u / aspect - 0.4f) * 0.12f * depth);
-                        g.a = 1f;
-                        c = Lerp(Color.Lerp(g, haze, depth * depth * 0.18f), c, EdgeAA(v, field2, pix));
-                    }
-                    px[y * tw + x] = c;
+                    float leaf = n.Fbm(u * 140f, v * 140f, 3);
+                    col = Color.Lerp(new Color(0.14f, 0.28f, 0.15f), new Color(0.32f, 0.48f, 0.24f), leaf);
                 }
+                else
+                {
+                    float field = n.Fbm(u * 18f, v * 60f, 4);
+                    col = Color.Lerp(new Color(0.40f, 0.56f, 0.30f), new Color(0.56f, 0.66f, 0.36f), field);
+                    float strip = Mathf.Sin((u * 9f + v * 40f) + n.Fbm(u * 3f, v * 3f) * 6f);
+                    col *= 1f + 0.05f * strip;
+                }
+                var c = Color.Lerp(col, Haze, 0.32f);
+                c.a = 1f - EdgeAA(v, trees, pix);
+                return c;
+            });
+            var hP = hills.ToPainted(-100, 1, 1); hP.Par = 0.26f;
+            result.Add(hP);
+
+            // --- 4. Çayır: dokulu çimen, aşağı doğru koyu ve canlı
+            var meadow = new Canvas(0f, 0f, pa, GroundTop, new Color(0.3f, 0.5f, 0.2f));
+            meadow.Fill((u, v) =>
+            {
+                float field2 = Horizon + 0.012f + 0.012f * n.Fbm(u * 2.5f + 70f, 4f, 3);
+                float depth = Mathf.Clamp01(v / field2);
+                var g = Color.Lerp(new Color(0.22f, 0.46f, 0.14f), new Color(0.52f, 0.68f, 0.32f), Mathf.Pow(depth, 0.8f));
+                float scale = Mathf.Lerp(60f, 260f, depth);
+                float tex = n.Fbm(u * scale, v * scale * 3f, 4);
+                float patch = n.Fbm(u * 6f + 5f, v * 10f, 3);
+                g *= 0.82f + 0.32f * tex;
+                g = Color.Lerp(g, new Color(0.62f, 0.72f, 0.30f), Mathf.Clamp01((patch - 0.55f) * 2.5f) * 0.35f);
+                g = Color.Lerp(g, new Color(0.80f, 0.85f, 0.45f), Mathf.Clamp01(u / pa - 0.4f) * 0.12f * depth);
+                var c = Color.Lerp(g, Haze, depth * depth * 0.18f);
+                c.a = 1f - EdgeAA(v, field2, pix);
+                return c;
             });
 
             var rnd = new System.Random(11);
 
-            // Orta mesafede birkaç tek ağaç (gölgeli, yapraklı taç)
-            for (int i = 0; i < 3; i++)
+            // --- 5. Tek tek ağaçlar (ayrı katman: tepeleri rüzgârda salınır)
+            int treeCount = Mathf.Max(3, Mathf.RoundToInt(pa * 3.4f));
+            for (int i = 0; i < treeCount; i++)
             {
-                float tx = aspect * (0.08f + 0.36f * i + 0.12f * (float)rnd.NextDouble());
-                float baseY = Horizon + 0.006f + 0.01f * (float)rnd.NextDouble();
+                float tx = pa * ((i + 0.25f + 0.5f * (float)rnd.NextDouble()) / treeCount);
+                float baseY = Horizon + 0.004f + 0.008f * (float)rnd.NextDouble();
                 float r = 0.028f + 0.01f * (float)rnd.NextDouble();
-                Tree(px, tw, th, n, tx, baseY, r, sunX, sunY);
+                // Zemin gölgesi çayıra işlenir
+                Stamp(meadow, tx - r * 0.3f, baseY, r * 1.1f, r * 0.18f, new Color(0.12f, 0.25f, 0.08f), 0.45f);
+                var tree = Tree(n, tx, baseY, r);
+                tree.Par = GroundPar(baseY);
+                tree.Wind = r * 0.10f;
+                tree.Sway = true;
+                result.Add(tree);
             }
+            var meadowP = meadow.ToPainted(-99, 1, 24); meadowP.Ground = true;
+            result.Insert(3, meadowP);
 
-            // Ön planda otlar (perspektif: aşağıda uzun ve seyrek, yukarıda kısa ve sık)
-            for (int i = 0; i < 2600; i++)
+            // --- 6. Ön plandaki otlar ve kır çiçekleri (rüzgârda dalgalanır)
+            var grass = new Canvas(0f, 0f, pa, Horizon + 0.01f, new Color(0.35f, 0.55f, 0.2f, 0f));
+            int blades = Mathf.RoundToInt(4300f * pa);
+            for (int i = 0; i < blades; i++)
             {
                 float by = Mathf.Pow((float)rnd.NextDouble(), 1.6f) * (Horizon - 0.02f);
-                float bx = (float)rnd.NextDouble() * aspect;
+                float bx = (float)rnd.NextDouble() * pa;
                 float near = 1f - by / Horizon;
                 float len = Mathf.Lerp(0.006f, 0.045f, near * near);
                 float lean = ((float)rnd.NextDouble() - 0.4f) * len * 0.6f;
                 float shade = (float)rnd.NextDouble();
                 var col = Color.Lerp(new Color(0.16f, 0.36f, 0.10f), new Color(0.55f, 0.72f, 0.28f), shade);
-                Blade(px, tw, th, bx, by, lean, len, Mathf.Lerp(1.0f, 2.6f, near), col, 0.75f);
+                Blade(grass, bx, by, lean, len, Mathf.Lerp(1.0f, 2.6f, near), col, 0.8f);
             }
-
-            // Çimen arasında seyrek, perspektifli kır çiçekleri
             var petals = new[]
             {
                 new Color(1f, 1f, 0.97f), new Color(1f, 0.86f, 0.30f), new Color(0.95f, 0.55f, 0.70f), new Color(0.72f, 0.62f, 0.95f),
             };
-            for (int i = 0; i < 90; i++)
+            int flowers = Mathf.RoundToInt(150f * pa);
+            for (int i = 0; i < flowers; i++)
             {
                 float fy = Mathf.Pow((float)rnd.NextDouble(), 1.4f) * (Horizon - 0.05f);
-                float fx = (float)rnd.NextDouble() * aspect;
+                float fx = (float)rnd.NextDouble() * pa;
                 float near = 1f - fy / Horizon;
                 float size = Mathf.Lerp(0.0015f, 0.008f, near * near);
                 var col = petals[rnd.Next(petals.Length)];
                 for (int p = 0; p < 5; p++)
                 {
                     float a = p * 1.2566f + i;
-                    Stamp(px, tw, th, fx + Mathf.Cos(a) * size, fy + Mathf.Sin(a) * size * 0.7f, size * 0.7f, size * 0.55f, col, 0.95f);
+                    Stamp(grass, fx + Mathf.Cos(a) * size, fy + Mathf.Sin(a) * size * 0.7f, size * 0.7f, size * 0.55f, col, 0.95f);
                 }
-                Stamp(px, tw, th, fx, fy, size * 0.45f, size * 0.4f, new Color(0.95f, 0.75f, 0.15f), 1f);
+                Stamp(grass, fx, fy, size * 0.45f, size * 0.4f, new Color(0.95f, 0.75f, 0.15f), 1f);
             }
+            var gP = grass.ToPainted(-97, Mathf.CeilToInt(pa * 60f), 20);
+            gP.Ground = true;
+            gP.Wind = 0.0055f;
+            result.Add(gP);
 
-            // Hafif kenar kararması ve güneşten gelen genel sıcaklık
-            System.Threading.Tasks.Parallel.For(0, th, y =>
-            {
-                for (int x = 0; x < tw; x++)
-                {
-                    float u = (x + 0.5f) / tw - 0.5f, v = (y + 0.5f) / th - 0.5f;
-                    float vig = 1f - 0.18f * Mathf.Clamp01((u * u + v * v) * 1.6f);
-                    var c = px[y * tw + x];
-                    px[y * tw + x] = new Color(c.r * vig, c.g * vig, c.b * vig, 1f);
-                }
-            });
-
-            return new Painted { Pixels = px, W = tw, H = th };
+            return result.ToArray();
         }
 
-        /// <summary>Gölgeli, yapraklı taçlı ağaç: gövde, birkaç yaprak kümesi, güneş tarafı açık.</summary>
-        private static void Tree(Color[] px, int tw, int th, Noise n, float cx, float baseY, float r, float sunX, float sunY)
+        /// <summary>Gölgeli, yapraklı taçlı ağaç; kendi saydam tuvalinde, tabanı alt kenarda.</summary>
+        private static Painted Tree(Noise n, float cx, float baseY, float r)
         {
-            float pix = 1f / th;
+            float pix = 1f / TH;
+            var c = new Canvas(cx - r * 1.5f, baseY - 0.003f, r * 3f, r * 3.6f, new Color(0.2f, 0.35f, 0.15f, 0f));
             // Gövde
-            int x0 = Mathf.FloorToInt((cx - r * 0.12f) / pix), x1 = Mathf.CeilToInt((cx + r * 0.12f) / pix);
-            int y0 = Mathf.FloorToInt(baseY / pix), y1 = Mathf.CeilToInt((baseY + r * 1.3f) / pix);
-            for (int y = Mathf.Max(0, y0); y < Mathf.Min(th, y1); y++)
-                for (int x = Mathf.Max(0, x0); x < Mathf.Min(tw, x1); x++)
-                    px[y * tw + x] = Color.Lerp(new Color(0.30f, 0.22f, 0.15f), px[y * tw + x], 0.1f);
-
-            // Zemin gölgesi
-            Stamp(px, tw, th, cx - r * 0.3f, baseY, r * 1.1f, r * 0.18f, new Color(0.12f, 0.25f, 0.08f), 0.45f);
-
+            for (int y = 0; y < c.H; y++)
+                for (int x = 0; x < c.W; x++)
+                {
+                    float u = c.U(x), v = c.V(y);
+                    if (v < baseY || v > baseY + r * 1.3f) continue;
+                    float half = r * (0.12f - 0.04f * (v - baseY) / (r * 1.3f));
+                    float a = Mathf.Clamp01((half - Mathf.Abs(u - cx)) / pix + 0.5f);
+                    float bark = 0.85f + 0.3f * n.Fbm(u * 900f, v * 200f, 2);
+                    c.Over(x, y, new Color(0.30f, 0.22f, 0.15f) * bark, a);
+                }
             // Taç: gürültüyle kenarı bozulmuş daire, ışık sağ üstten
             float ccx = cx, ccy = baseY + r * 1.9f;
-            int bx0 = Mathf.FloorToInt((ccx - r * 1.4f) / pix), bx1 = Mathf.CeilToInt((ccx + r * 1.4f) / pix);
-            int by0 = Mathf.FloorToInt((ccy - r * 1.4f) / pix), by1 = Mathf.CeilToInt((ccy + r * 1.4f) / pix);
-            for (int y = Mathf.Max(0, by0); y < Mathf.Min(th, by1); y++)
-                for (int x = Mathf.Max(0, bx0); x < Mathf.Min(tw, bx1); x++)
+            for (int y = 0; y < c.H; y++)
+                for (int x = 0; x < c.W; x++)
                 {
-                    float u = (x + 0.5f) * pix, v = (y + 0.5f) * pix;
+                    float u = c.U(x), v = c.V(y);
                     float dx = (u - ccx) / r, dy = (v - ccy) / (r * 1.1f);
                     float d = Mathf.Sqrt(dx * dx + dy * dy);
                     float edge = 1f + 0.35f * (n.Fbm(u * 220f, v * 220f, 3) - 0.5f);
                     float a = Mathf.Clamp01((edge - d) * 12f);
                     if (a <= 0f) continue;
-                    float light = Mathf.Clamp01(0.5f + 0.5f * (dx * 0.6f + dy * 0.8f)); // sağ üst aydınlık
+                    float light = Mathf.Clamp01(0.5f + 0.5f * (dx * 0.6f + dy * 0.8f));
                     float leaf = n.Fbm(u * 300f, v * 300f, 3);
                     var col = Color.Lerp(new Color(0.12f, 0.26f, 0.12f), new Color(0.40f, 0.58f, 0.24f), light * 0.7f + leaf * 0.3f);
-                    col = Color.Lerp(col, Color.Lerp(HorizonSky, SkyMid, 0.15f), 0.12f); // hafif pus
-                    px[y * tw + x] = Color.Lerp(px[y * tw + x], new Color(col.r, col.g, col.b, 1f), a);
+                    col = Color.Lerp(col, Haze, 0.12f);
+                    c.Over(x, y, col, a);
                 }
+            return c.ToPainted(-98, 4, 8);
         }
 
         /// <summary>Hafif eğik, ucu sivrilen tek ot sapı.</summary>
-        private static void Blade(Color[] px, int tw, int th, float bx, float by, float lean, float len, float widthPx, Color col, float alpha)
+        private static void Blade(Canvas c, float bx, float by, float lean, float len, float widthPx, Color col, float alpha)
         {
-            float pix = 1f / th;
+            float pix = 1f / TH;
             int steps = Mathf.Max(2, Mathf.CeilToInt(len / pix));
             for (int i = 0; i < steps; i++)
             {
                 float t = i / (float)steps;
                 float x = bx + lean * t * t, y = by + len * t;
                 float w = widthPx * (1f - t * 0.85f);
-                int cx = Mathf.RoundToInt(x / pix), cy = Mathf.RoundToInt(y / pix);
+                int cx = Mathf.RoundToInt((x - c.X0) / pix), cy = Mathf.RoundToInt((y - c.Y0) / pix);
                 int r = Mathf.CeilToInt(w * 0.5f);
+                var shade = Color.Lerp(col * 0.85f, col * 1.15f, t); // ucu daha açık
                 for (int ox = -r; ox <= r; ox++)
                 {
-                    int xx = cx + ox;
-                    if (xx < 0 || xx >= tw || cy < 0 || cy >= th) continue;
                     float cover = Mathf.Clamp01(w * 0.5f + 0.5f - Mathf.Abs(ox));
-                    var shade = Color.Lerp(col * 0.85f, col * 1.15f, t); // ucu daha açık
-                    px[cy * tw + xx] = Color.Lerp(px[cy * tw + xx], new Color(shade.r, shade.g, shade.b, 1f), cover * alpha);
+                    c.Over(cx + ox, cy, shade, cover * alpha);
                 }
             }
         }
 
-        private static void Stamp(Color[] px, int tw, int th, float cx, float cy, float rx, float ry, Color col, float alpha)
+        private static void Stamp(Canvas c, float cx, float cy, float rx, float ry, Color col, float alpha)
         {
-            float pix = 1f / th;
-            int x0 = Mathf.Max(0, Mathf.FloorToInt((cx - rx) / pix) - 1), x1 = Mathf.Min(tw - 1, Mathf.CeilToInt((cx + rx) / pix) + 1);
-            int y0 = Mathf.Max(0, Mathf.FloorToInt((cy - ry) / pix) - 1), y1 = Mathf.Min(th - 1, Mathf.CeilToInt((cy + ry) / pix) + 1);
+            float pix = 1f / TH;
+            int x0 = Mathf.FloorToInt((cx - rx - c.X0) / pix) - 1, x1 = Mathf.CeilToInt((cx + rx - c.X0) / pix) + 1;
+            int y0 = Mathf.FloorToInt((cy - ry - c.Y0) / pix) - 1, y1 = Mathf.CeilToInt((cy + ry - c.Y0) / pix) + 1;
             for (int y = y0; y <= y1; y++)
                 for (int x = x0; x <= x1; x++)
                 {
-                    float u = (x + 0.5f) * pix - cx, v = (y + 0.5f) * pix - cy;
+                    float u = c.U(x) - cx, v = c.V(y) - cy;
                     float d = (Mathf.Sqrt(u * u / (rx * rx) + v * v / (ry * ry)) - 1f) * Mathf.Min(rx, ry);
-                    float cov = Mathf.Clamp01(0.5f - d / pix) * alpha;
-                    if (cov > 0f) px[y * tw + x] = Color.Lerp(px[y * tw + x], new Color(col.r, col.g, col.b, 1f), cov);
+                    c.Over(x, y, col, Mathf.Clamp01(0.5f - d / pix) * alpha);
                 }
         }
 
@@ -419,7 +741,107 @@ namespace IsikKavanozlari.Game
 
         private static float EdgeAA(float v, float edge, float pix) => Mathf.Clamp01((v - edge) / pix + 0.5f);
 
-        private static Color Lerp(Color a, Color b, float t) => Color.Lerp(a, b, t);
+        // ------------------------------------------------------------------ küçük süs çizimleri
+
+        private static Sprite SpriteFrom(Color[] px, int w, int h, float ppu)
+        {
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            return Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), ppu);
+        }
+
+        /// <summary>Güneşten yayılan yumuşak ışık huzmeleri (merkezden dışa sönen).</summary>
+        private static Sprite RaysSprite()
+        {
+            const int s = 256;
+            var px = new Color[s * s];
+            for (int y = 0; y < s; y++)
+                for (int x = 0; x < s; x++)
+                {
+                    float u = (x + 0.5f) / s * 2f - 1f, v = (y + 0.5f) / s * 2f - 1f;
+                    float r = Mathf.Sqrt(u * u + v * v), a = Mathf.Atan2(v, u);
+                    float beams = Mathf.Pow(0.5f + 0.5f * Mathf.Sin(a * 9f + Mathf.Sin(a * 3f) * 2f), 5f) * 0.6f
+                                  + Mathf.Pow(0.5f + 0.5f * Mathf.Sin(a * 14f + 1.3f), 8f) * 0.4f;
+                    float fall = Mathf.Exp(-r * 3.2f) * Smooth01((1f - r) / 0.25f) * Smooth01((r - 0.04f) / 0.08f);
+                    px[y * s + x] = new Color(1f, 1f, 1f, Mathf.Clamp01(beams * fall * 1.6f));
+                }
+            return SpriteFrom(px, s, s, s); // 1 birim genişlik
+        }
+
+        /// <summary>Uzaktaki martı silueti; dikey ölçek değişince kanat çırpar.</summary>
+        private static Sprite BirdSprite()
+        {
+            const int w = 64, h = 32;
+            var px = new Color[w * h];
+            var col = new Color(0.22f, 0.27f, 0.36f);
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    float u = (x + 0.5f) / w * 2f - 1f, v = (y + 0.5f) / h - 0.5f;
+                    float au = Mathf.Abs(u);
+                    float curve = 0.9f * au * (1.25f - au) * 0.5f;
+                    float thick = 0.07f * (1f - au) + 0.02f;
+                    float a = Mathf.Clamp01((thick - Mathf.Abs(v - curve)) * h + 0.5f) * Smooth01((1f - au) / 0.08f);
+                    px[y * w + x] = new Color(col.r, col.g, col.b, a);
+                }
+            return SpriteFrom(px, w, h, w); // 1 birim genişlik
+        }
+
+        /// <summary>Dört kanatlı kelebek: renkli kanatlar, koyu kenar ve benekler, ince gövde.</summary>
+        private static Sprite ButterflySprite(Color wing, int seed)
+        {
+            const int s = 64;
+            var px = new Color[s * s];
+            var edge = new Color(0.18f, 0.14f, 0.12f);
+            for (int y = 0; y < s; y++)
+                for (int x = 0; x < s; x++)
+                {
+                    float u = (x + 0.5f) / s * 2f - 1f, v = (y + 0.5f) / s * 2f - 1f;
+                    float au = Mathf.Abs(u);
+                    float up = Ell(au - 0.45f, v - 0.25f, 0.45f, 0.38f);
+                    float low = Ell(au - 0.33f, v + 0.33f, 0.30f, 0.28f);
+                    float d = Mathf.Min(up, low);
+                    float aw = Mathf.Clamp01(-d * s * 0.5f + 0.5f);
+                    var c = Color.Lerp(wing, edge, Smooth01((d + 0.18f) / 0.12f)); // kenara doğru koyulaşır
+                    float spot = Ell(au - 0.55f, v - 0.35f, 0.08f, 0.08f);
+                    c = Color.Lerp(c, Color.white, Mathf.Clamp01(-spot * s * 0.5f) * 0.8f);
+                    float body = Ell(u, v, 0.07f, 0.55f);
+                    float ab = Mathf.Clamp01(-body * s * 0.5f + 0.5f);
+                    c = Color.Lerp(c, edge, ab);
+                    px[y * s + x] = new Color(c.r, c.g, c.b, Mathf.Max(aw, ab));
+                }
+            return SpriteFrom(px, s, s, s);
+        }
+
+        private static float Ell(float x, float y, float rx, float ry) =>
+            (Mathf.Sqrt(x * x / (rx * rx) + y * y / (ry * ry)) - 1f) * Mathf.Min(rx, ry);
+
+        private static Sprite DotSprite()
+        {
+            const int s = 32;
+            var px = new Color[s * s];
+            for (int y = 0; y < s; y++)
+                for (int x = 0; x < s; x++)
+                {
+                    float u = (x + 0.5f) / s * 2f - 1f, v = (y + 0.5f) / s * 2f - 1f;
+                    px[y * s + x] = new Color(1f, 1f, 1f, Mathf.Exp(-(u * u + v * v) * 5f) * Smooth01(1f - Mathf.Sqrt(u * u + v * v)));
+                }
+            return SpriteFrom(px, s, s, s);
+        }
+
+        private static Sprite VignetteSprite()
+        {
+            const int s = 64;
+            var px = new Color[s * s];
+            for (int y = 0; y < s; y++)
+                for (int x = 0; x < s; x++)
+                {
+                    float u = (x + 0.5f) / s - 0.5f, v = (y + 0.5f) / s - 0.5f;
+                    px[y * s + x] = new Color(0f, 0f, 0.02f, 0.18f * Mathf.Clamp01((u * u + v * v) * 1.6f));
+                }
+            return SpriteFrom(px, s, s, s);
+        }
 
         // ------------------------------------------------------------------ bulutlar
 
@@ -433,7 +855,6 @@ namespace IsikKavanozlari.Game
             var n = new Noise(100 + seed);
             var px = new Color[w * h];
             var rnd = new System.Random(seed);
-            // Temel şekil: tabanda geniş, üstte daha küçük kabarcıklar (kümülüs). Doku yüksekliği 0..0.5 birim.
             var puffs = new List<Vector3>();
             int baseCount = 5 + rnd.Next(2);
             for (int i = 0; i < baseCount; i++)
@@ -450,7 +871,6 @@ namespace IsikKavanozlari.Game
                 puffs.Add(new Vector3(x, 0.22f + r * 0.6f, r));
             }
 
-            // Kabarcıklar yumuşakça birleşir (toplam), kenar gürültüyle kabarır
             float Density(float u, float v)
             {
                 float d = 0f;
@@ -460,7 +880,7 @@ namespace IsikKavanozlari.Game
                     float q = (dx * dx + dy * dy) / (p.z * p.z);
                     d += Mathf.Exp(-q * 1.6f);
                 }
-                float bottom = Smooth01((v - 0.11f) / 0.06f); // düzlenmiş taban
+                float bottom = Smooth01((v - 0.11f) / 0.06f);
                 float detail = n.Fbm(u * 10f, v * 10f, 5);
                 return d * bottom * (0.7f + 0.6f * detail);
             }
@@ -468,17 +888,14 @@ namespace IsikKavanozlari.Game
             for (int y = 0; y < h; y++)
                 for (int x = 0; x < w; x++)
                 {
-                    float u = (x + 0.5f) / w, v = (y + 0.5f) / h * 0.5f; // en-boy 2:1, birim kare
+                    float u = (x + 0.5f) / w, v = (y + 0.5f) / h * 0.5f;
                     float d = Density(u, v);
-                    // (Mathf.SmoothStep bir aralıkta ara değer verir, GLSL smoothstep değildir; o yüzden elle)
                     float a = Smooth01((d - 0.30f) / 0.25f);
                     if (a <= 0f) { px[y * w + x] = new Color(1, 1, 1, 0); continue; }
-                    // Işık: güneş sağ üstte; üst kısım ve güneşe bakan kenarlar aydınlık, taban gölgeli
                     float toward = Density(u + 0.03f, v + 0.04f);
                     float height = Mathf.Clamp01((v - 0.11f) / 0.25f);
                     float lit = Mathf.Clamp01(0.35f + height * 0.9f - (toward - d) * 0.35f);
-                    var shadow = new Color(0.70f, 0.75f, 0.85f);
-                    var col = Color.Lerp(shadow, new Color(1f, 0.99f, 0.96f), Smooth01(lit));
+                    var col = Color.Lerp(new Color(0.70f, 0.75f, 0.85f), new Color(1f, 0.99f, 0.96f), Smooth01(lit));
                     px[y * w + x] = new Color(col.r, col.g, col.b, a * 0.96f);
                 }
             return new Painted { Pixels = px, W = w, H = h };

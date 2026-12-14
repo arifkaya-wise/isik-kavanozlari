@@ -36,6 +36,8 @@ namespace IsikKavanozlari.Game
                 notes[i] = FruitSound(i, Pentatonic[i]);
             lidClick = LidClose();
             softBump = GlassNote("tumsek", 130.81f, 0.35f, 0.35f);
+            levelDone = Fanfare();
+            levelOpen = Opening();
             // Müzik uzun olduğu için ayrı iş parçacığında üretilir; oyun beklemeden açılır
             musicTask = System.Threading.Tasks.Task.Run(MusicSamples);
 
@@ -251,6 +253,122 @@ namespace IsikKavanozlari.Game
             return Make("kapak", data);
         }
         public void Bump() => Play(softBump, 0.35f, 1f);
+
+        /// <summary>Bölüm bitti: parlak, yükselen kutlama melodisi. Müzik bu sırada hafifçe kısılır.</summary>
+        public void LevelComplete()
+        {
+            if (levelDone == null) levelDone = Fanfare();
+            Play(levelDone, 0.9f, 1f);
+            if (SfxOn) duckUntil = Time.unscaledTime + levelDone.length * 0.8f;
+        }
+
+        /// <summary>Yeni bölüm açıldı: yumuşak bir esinti ve iki notalı "hazır" çanı.</summary>
+        public void LevelStart()
+        {
+            if (levelOpen == null) levelOpen = Opening();
+            Play(levelOpen, 0.75f, 1f);
+        }
+
+        private AudioClip levelDone, levelOpen;
+        private float duckUntil;
+
+        private void LateUpdate()
+        {
+            if (music == null) return;
+            // Kutlama sesi çalarken müzik geri çekilir, sonra yavaşça eski seviyesine döner
+            float want = Time.unscaledTime < duckUntil ? 0.10f : 0.28f;
+            music.volume = Mathf.MoveTowards(music.volume, want, Time.unscaledDeltaTime * 0.35f);
+        }
+
+        /// <summary>
+        /// Bölüm sonu kutlaması (yaklaşık 3 sn): Do majörde hızla yükselen çan arpeji,
+        /// ardından sıcak bir akor, üstünde ışıltılı yüksek tınılar. Müzikle aynı tonda.
+        /// </summary>
+        private static AudioClip Fanfare()
+        {
+            int n = (int)(Rate * 3.2f);
+            var data = new float[n];
+            // Yükselen arpej: C5 E5 G5 C6 E6, son nota uzun
+            int[] run = { 72, 76, 79, 84, 88 };
+            for (int i = 0; i < run.Length; i++)
+            {
+                float start = i * 0.11f;
+                bool last = i == run.Length - 1;
+                AddOnce(data, start, last ? 2.6f : 1.2f, Midi(run[i]), Bell, last ? 0.30f : 0.22f);
+                AddOnce(data, start, 0.8f, Midi(run[i] - 12), Kalimba, 0.12f);
+            }
+            // Sıcak çözüm akoru (Cmaj9): ped + kalimba
+            float chordAt = run.Length * 0.11f;
+            foreach (int m in new[] { 48, 55, 64, 67, 71, 74 })
+                AddOnce(data, chordAt, 2.6f, Midi(m), Pad, 0.06f);
+            AddOnce(data, chordAt, 1.2f, Midi(36), Bass, 0.22f);
+            // Işıltı: rastgele çok yüksek, kısa çan tınıları (pentatonik)
+            var rng = new System.Random(77);
+            int[] sparkle = { 91, 93, 96, 98, 100, 103 };
+            for (int i = 0; i < 14; i++)
+            {
+                float at = chordAt + 0.05f + i * 0.09f + (float)rng.NextDouble() * 0.05f;
+                AddOnce(data, at, 0.6f, Midi(sparkle[rng.Next(sparkle.Length)]), Bell, 0.05f * (1f - i / 16f));
+            }
+            Normalize(data, 0.8f);
+            Fade(data);
+            return Make("bolum_bitti", data);
+        }
+
+        /// <summary>
+        /// Bölüm açılışı (yaklaşık 1.6 sn): yükselen yumuşak bir esinti (filtreli gürültü)
+        /// ve onun ucunda G5 → C6 iki notalı cam çanı.
+        /// </summary>
+        private static AudioClip Opening()
+        {
+            int n = (int)(Rate * 1.6f);
+            var data = new float[n];
+            var rng = new System.Random(5);
+            float lp = 0f, lp2 = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)Rate;
+                float noise = (float)(rng.NextDouble() * 2 - 1);
+                // Filtre zamanla açılır: esinti yükseliyormuş gibi
+                float k = Mathf.Lerp(0.01f, 0.12f, Mathf.Clamp01(t / 0.45f));
+                lp += (noise - lp) * k;
+                lp2 += (lp - lp2) * k;
+                float env = Mathf.Clamp01(t / 0.35f) * Mathf.Exp(-Mathf.Max(0f, t - 0.35f) * 6f);
+                data[i] = lp2 * env * 1.6f;
+            }
+            AddOnce(data, 0.30f, 1.2f, Midi(79), Bell, 0.22f);
+            AddOnce(data, 0.30f, 1.0f, Midi(67), Kalimba, 0.10f);
+            AddOnce(data, 0.48f, 1.1f, Midi(84), Bell, 0.26f);
+            AddOnce(data, 0.48f, 1.1f, Midi(72), Kalimba, 0.10f);
+            Normalize(data, 0.7f);
+            Fade(data);
+            return Make("bolum_acildi", data);
+        }
+
+        /// <summary>Yumuşak cam/çelik çan: hızlı vuruş, uzun parlak sönüm, uyumsuz olmayan üst tonlar.</summary>
+        private static float Bell(float f, float t, float len)
+        {
+            float env = Mathf.Clamp01(t / 0.002f) * Mathf.Exp(-t * 2.4f) * Mathf.Clamp01((len - t) / 0.2f);
+            return (Sine(f, t) + 0.45f * Sine(f * 2f, t) * Mathf.Exp(-t * 3f)
+                    + 0.25f * Sine(f * 3f, t) * Mathf.Exp(-t * 6f) + 0.12f * Sine(f * 4.2f, t) * Mathf.Exp(-t * 12f)) * env;
+        }
+
+        /// <summary>Döngüsüz tampona nota ekler (taşan kısım kesilir).</summary>
+        private static void AddOnce(float[] data, float start, float len, float f, Voice voice, float amp)
+        {
+            int s0 = Mathf.RoundToInt(start * Rate), count = (int)(len * Rate);
+            for (int i = 0; i < count && s0 + i < data.Length; i++)
+                if (s0 + i >= 0) data[s0 + i] += voice(f, i / (float)Rate, len) * amp;
+        }
+
+        private static void Normalize(float[] data, float level)
+        {
+            float peak = 0f;
+            foreach (var s in data) peak = Mathf.Max(peak, Mathf.Abs(s));
+            if (peak <= 0f) return;
+            float g = level / peak;
+            for (int i = 0; i < data.Length; i++) data[i] = (float)System.Math.Tanh(data[i] * g * 1.1f) * 0.92f;
+        }
 
         private void Play(AudioClip clip, float volume, float pitch)
         {
