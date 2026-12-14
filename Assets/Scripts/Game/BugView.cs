@@ -63,10 +63,28 @@ namespace IsikKavanozlari.Game
                 transform.position = Vector3.Lerp(transform.position, home + bob, k);
             }
 
+            // Konma zıplaması: önce basılıp yayvanlaşır, sonra yaylanarak toparlanır
+            if (squashT < 0.6f)
+            {
+                squashT += Time.deltaTime;
+                float a = squashAmp * Mathf.Exp(-squashT * 8f) * Mathf.Cos(squashT * 26f);
+                transform.localScale = new Vector3(1f + a, 1f - a, 1f);
+                if (squashT >= 0.6f) transform.localScale = Vector3.one;
+            }
+
             // Hale yavaşça "nefes alır"
             float pulse = 0.22f + 0.08f * Mathf.Sin(t * 2.1f + phase);
             var gc = glow.color; gc.a = pulse * alpha; glow.color = gc;
             var cc = core.color; cc.a = alpha; core.color = cc;
+        }
+
+        private float squashT = 1f, squashAmp;
+
+        /// <summary>Kavanoza konduğu an hafif zıplama (basılma ve yaylanma).</summary>
+        public void Land(float strength = 1f)
+        {
+            squashT = 0f;
+            squashAmp = 0.26f * strength;
         }
 
         /// <summary>Kavisli bir yolla hedefe uçar. delay, grup halinde uçarken sırayla kalkmak için.</summary>

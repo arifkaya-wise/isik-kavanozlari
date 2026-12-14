@@ -56,11 +56,33 @@ namespace IsikKavanozlari.Game
             SummerBackdrop.Create(transform, cam);
             sound = SoundSynth.Create(transform);
             sky = SkyFireflies.Create(transform, cam);
+            fx = JuiceFx.Create(transform);
             sky.SetCount(TargetSkyCount());
 
             level = PlayerPrefs.GetInt(LevelKey, 1);
             LoadLevel(level);
             sound.LevelStart();
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-fxtest") >= 0) StartCoroutine(FxTest());
+        }
+
+        /// <summary>Geliştirme denemesi: efektleri hamle yapmadan sırayla gösterir (-fxtest).</summary>
+        private IEnumerator FxTest()
+        {
+            yield return new WaitForSeconds(1f);
+            while (true)
+            {
+                var jv = jars[0];
+                var top = jv.transform.position + Vector3.up * (jv.Height + 0.1f);
+                fx.Burst(top, Palette.Bugs[2]);
+                if (jars.Count > 1)
+                {
+                    var t2 = jars[1].transform.position + Vector3.up * (jars[1].Height + 0.4f);
+                    fx.ComboSparkle(t2, 4);
+                    popups.Add(new Popup { Text = "Kombo x4!", World = t2, Start = Time.time });
+                    fx.Splash(jars[jars.Count - 1].SlotPosition(0), Palette.Bugs[0]);
+                }
+                yield return new WaitForSeconds(2f);
+            }
         }
 
         // ---------------------------------------------------------------- bölüm kurulumu
@@ -77,6 +99,8 @@ namespace IsikKavanozlari.Game
             showNext = false;
             usedExtraJar = false;
             completedThisLevel = 0;
+            combo = 0;
+            popups.Clear();
 
             board = LevelGenerator.Generate(lvl);
             var positions = Layout(board.Jars.Count, board.Capacity);
@@ -231,7 +255,8 @@ namespace IsikKavanozlari.Game
         {
             if (!board.TryMove(from, to, out var move))
             {
-                // Geçersiz hamle: hedefte nazik bir sallanma; grup havada kalır
+                // Geçersiz hamle: hedefte nazik bir sallanma; grup havada kalır. Kombo biter.
+                combo = 0;
                 jars[to].Nudge();
                 sound.Bump();
                 if (board.Jars[to].IsEmpty || board.Jars[to].Top != board.Jars[from].Top)
@@ -244,17 +269,24 @@ namespace IsikKavanozlari.Game
             }
 
             selected = -1;
-            AnimateMove(move, 0f);
+            // Art arda doğru hamleler kombo yapar (araya uzun bekleme girmezse)
+            combo = Time.time - lastMoveTime < ComboWindow ? combo + 1 : 1;
+            lastMoveTime = Time.time;
+            AnimateMove(move, 0f, true);
             // Taşınamayan (yer kalmadığı için) böcekler kaynağa geri iner
             for (int k = 0; k < bugs[from].Count; k++) bugs[from][k].FlyTo(jars[from].SlotPosition(k), 0.22f, 0f);
 
             if (board.IsSolved) StartCoroutine(Celebrate());
         }
 
-        private void AnimateMove(Move move, float baseDelay)
+        private void AnimateMove(Move move, float baseDelay, bool byPlayer = false)
         {
             var src = bugs[move.From];
             var dst = bugs[move.To];
+            // Kombo büyüdükçe konma sesleri pentatonik dizide yükselir
+            float comboPitch = byPlayer ? ComboPitch(combo) : 1f;
+            int comboNow = byPlayer ? combo : 0;
+            var juice = Palette.Bugs[move.Color % Palette.Bugs.Length];
             for (int i = 0; i < move.Count; i++)
             {
                 var bug = src[src.Count - 1];
@@ -265,14 +297,71 @@ namespace IsikKavanozlari.Game
                 int noteIndex = i;
                 bool last = i == move.Count - 1;
                 int toJar = move.To;
-                bug.FlyTo(jars[move.To].SlotPosition(slot), 0.36f, 1.1f, delay, () =>
+                var landAt = jars[move.To].SlotPosition(slot);
+                bug.FlyTo(landAt, 0.36f, 1.1f, delay, () =>
                 {
-                    // Her böcek konarken kendi notasını biraz yükselerek çalar
-                    sound.Note(move.Color, 0.5f, 1f + noteIndex * 0.06f);
-                    if (last) RefreshCompletion(toJar);
+                    // Her meyve konarken kendi notasını biraz yükselerek çalar, zıplar ve suyu sıçrar
+                    sound.Note(move.Color, 0.5f, comboPitch * (1f + noteIndex * 0.06f));
+                    bug.Land(byPlayer ? 1f : 0.6f);
+                    fx.Splash(landAt - new Vector3(0, JarView.SlotHeight * 0.3f, 0), juice, byPlayer ? 1f : 0.5f);
+                    if (last)
+                    {
+                        if (comboNow >= 3 && toJar < jars.Count)
+                        {
+                            var top = jars[toJar].transform.position + Vector3.up * (jars[toJar].Height + 0.4f);
+                            fx.ComboSparkle(top, comboNow);
+                            popups.Add(new Popup { Text = "Kombo x" + comboNow + "!", World = top, Start = Time.time });
+                        }
+                        RefreshCompletion(toJar);
+                    }
                 });
             }
             if (move.Count > 0) RefreshCompletion(move.From);
+        }
+
+        // ---------------------------------------------------------------- kombo ve yazılar
+
+        private const float ComboWindow = 6f;
+        private static readonly int[] ComboSteps = { 0, 2, 4, 7, 9, 12, 14, 16 }; // pentatonik yarım ton adımları
+        private JuiceFx fx;
+        private int combo;
+        private float lastMoveTime = -100f;
+
+        private static float ComboPitch(int c) =>
+            Mathf.Pow(2f, ComboSteps[Mathf.Clamp(c - 1, 0, ComboSteps.Length - 1)] / 12f);
+
+        private struct Popup
+        {
+            public string Text;
+            public Vector3 World;
+            public float Start;
+        }
+
+        private readonly List<Popup> popups = new List<Popup>();
+
+        /// <summary>Kavanoz üstünde yükselip sönen "Kombo x3!" gibi yazılar.</summary>
+        private void DrawPopups()
+        {
+            const float life = 1.2f;
+            for (int i = popups.Count - 1; i >= 0; i--)
+            {
+                var p = popups[i];
+                float t = (Time.time - p.Start) / life;
+                if (t >= 1f) { popups.RemoveAt(i); continue; }
+                var sp = cam.WorldToScreenPoint(p.World + Vector3.up * (t * 0.8f));
+                float pop = t < 0.15f ? Mathf.Lerp(0.6f, 1.15f, t / 0.15f) : Mathf.Lerp(1.15f, 1f, Mathf.Clamp01((t - 0.15f) / 0.2f));
+                float w = Screen.height * 0.4f, h = UiUnit() * 1.2f;
+                var r = new Rect(sp.x - w * 0.5f, Screen.height - sp.y - h * 0.5f, w, h);
+                var keep = GUI.matrix;
+                GUIUtility.ScaleAroundPivot(Vector2.one * pop, r.center);
+                float a = 1f - Mathf.Clamp01((t - 0.65f) / 0.35f);
+                GUI.color = new Color(0.25f, 0.15f, 0.05f, a * 0.7f);
+                GUI.Label(new Rect(r.x + 2, r.y + 3, r.width, r.height), p.Text, popupStyle);
+                GUI.color = new Color(1f, 0.86f, 0.3f, a);
+                GUI.Label(r, p.Text, popupStyle);
+                GUI.color = Color.white;
+                GUI.matrix = keep;
+            }
         }
 
         private void RefreshCompletion(int jar)
@@ -282,8 +371,16 @@ namespace IsikKavanozlari.Game
             bool complete = j.IsComplete;
             if (complete == jars[jar].Completed) return;
             // Kapak cama değdiği an kapanma sesi çalar ve telefon titrer
-            jars[jar].SetCompleted(complete, Palette.Bugs[j.Top < 0 ? 0 : j.Top],
-                                   complete ? () => { sound.Lid(); Haptic(); } : (System.Action)null);
+            var tint = Palette.Bugs[j.Top < 0 ? 0 : j.Top];
+            var jv = jars[jar];
+            jv.SetCompleted(complete, tint,
+                            complete ? () =>
+                            {
+                                sound.Lid();
+                                Haptic();
+                                // Kapak oturduğu an parıltı patlaması
+                                fx.Burst(jv.transform.position + Vector3.up * (jv.Height + 0.1f), tint);
+                            } : (System.Action)null);
             if (complete) completedThisLevel++;
             else completedThisLevel = Mathf.Max(0, completedThisLevel - 1);
         }
@@ -294,6 +391,7 @@ namespace IsikKavanozlari.Game
         {
             if (solved || !board.CanUndo) return;
             Deselect();
+            combo = 0;
             board.Undo(out var m);
             if (m.AddedJar)
             {
@@ -381,6 +479,7 @@ namespace IsikKavanozlari.Game
         private void OnGUI()
         {
             EnsureStyles();
+            if (!paused) DrawPopups();
             float w = Screen.width, h = Screen.height;
             float bh = UiUnit(), by = h - bh - h * 0.03f;
             // Yatay ekranda düğmeler yayılmasın: genişlik sınırlı, üçlü grup ortalanır
@@ -591,6 +690,8 @@ namespace IsikKavanozlari.Game
             titleStyle.normal.textColor = UiSkin.TextDark;
             rowStyle = new GUIStyle(labelStyle) { fontStyle = FontStyle.Bold };
             rowStyle.normal.textColor = UiSkin.TextDark;
+            popupStyle = new GUIStyle(labelStyle) { fontSize = Mathf.RoundToInt(fs * 1.35f), alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
+            popupStyle.normal.textColor = Color.white;
 
             panelStyle = new GUIStyle { border = UiSkin.Border };
             panelStyle.normal.background = UiSkin.Surface(new Color(1f, 1f, 0.98f), new Color(0.96f, 0.98f, 0.93f), new Color(0.75f, 0.85f, 0.70f));
@@ -622,7 +723,7 @@ namespace IsikKavanozlari.Game
             bottomUi = (h * 0.03f + bh + 8f) / h;
         }
 
-        private GUIStyle chipStyle, rowStyle, roundStyle, quitStyle, dangerStyle;
+        private GUIStyle chipStyle, rowStyle, roundStyle, quitStyle, dangerStyle, popupStyle;
         private Texture2D iconPause, iconUndo, iconPlus, iconRestart, iconPlayWhite, iconExit, iconMusic, iconSpeaker;
         private Texture2D switchOn, switchOff;
 
