@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 namespace IsikKavanozlari.Game
 {
@@ -208,12 +208,23 @@ namespace IsikKavanozlari.Game
         /// </summary>
         public static Sprite Fruit(int color)
         {
-            if (fruits == null) fruits = new Sprite[Palette.Bugs.Length];
-            int i = color % fruits.Length;
-            if (fruits[i]) return fruits[i];
+            int season = (int)Seasons.Current;
+            if (fruits == null) fruits = new Sprite[3, Palette.Bugs.Length];
+            int i = color % Palette.Bugs.Length;
+            if (fruits[season, i]) return fruits[season, i];
             var p = new FruitPainter(112);
-            switch (i)
+            // Mevsimlik meyveler: aynı renk, mevsime uygun meyve (sonbaharda elma ve nar, kışın nar, mandalina ve greyfurt)
+            int kind = i;
+            if (season == (int)Season.Autumn && i == 0) kind = 100;      // elma
+            else if ((season == (int)Season.Autumn && i == 5) || (season == (int)Season.Winter && i == 0)) kind = 101; // nar
+            else if (season == (int)Season.Winter && i == 1) kind = 102; // mandalina
+            else if (season == (int)Season.Winter && i == 7) kind = 103; // greyfurt
+            switch (kind)
             {
+                case 100: Apple(p); break;
+                case 101: Pomegranate(p); break;
+                case 102: Mandarin(p); break;
+                case 103: Grapefruit(p); break;
                 case 0: Strawberry(p); break;
                 case 1: Orange(p); break;
                 case 2: Grapes(p); break;
@@ -225,11 +236,91 @@ namespace IsikKavanozlari.Game
                 case 8: Blueberry(p); break;
                 default: Pear(p); break;
             }
-            fruits[i] = p.ToSprite();
-            return fruits[i];
+            fruits[season, i] = p.ToSprite();
+            return fruits[season, i];
         }
 
-        private static Sprite[] fruits;
+        private static Sprite[,] fruits;
+
+        /// <summary>Mevsimine göre meyvenin adı (bahçe ve ipuçları için).</summary>
+        public static string FruitName(int color)
+        {
+            int i = color % Palette.Bugs.Length;
+            var season = Seasons.Current;
+            if (season == Season.Autumn && i == 0) return "Elma";
+            if ((season == Season.Autumn && i == 5) || (season == Season.Winter && i == 0)) return "Nar";
+            if (season == Season.Winter && i == 1) return "Mandalina";
+            if (season == Season.Winter && i == 7) return "Greyfurt";
+            return Palette.FruitNames[i];
+        }
+
+        private static void Apple(FruitPainter p)
+        {
+            System.Func<float, float, float> body = (u, v) =>
+                SmoothMin(Circle(u, v, -0.13f, -0.06f, 0.29f), Circle(u, v, 0.13f, -0.06f, 0.29f), 0.08f)
+                + Mathf.Max(0f, 0.05f - Mathf.Abs(u) * 0.4f) * Mathf.Clamp01((v - 0.12f) * 8f); // üstte çukur
+            p.Body(body, Palette.Bugs[0]);
+            p.FillClipped(body, (u, v) => Circle(u, v, 0.16f, -0.16f, 0.22f), new Color(1f, 0.78f, 0.25f, 0.30f));
+            p.Fill((u, v) => Segment(u, v, 0f, 0.18f, 0.03f, 0.40f, 0.022f), Stem);
+            LeafAt(p, 0.14f, 0.34f, 0.45f, 0.12f);
+            p.Highlight(body, -0.16f, 0.06f, 0.08f, 0.06f);
+        }
+
+        private static void Pomegranate(FruitPainter p)
+        {
+            System.Func<float, float, float> body = (u, v) => Circle(u, v, 0f, -0.06f, 0.36f);
+            // Taç (çiçek kalıntısı)
+            p.Body((u, v) => Mathf.Max(Box(u, v - 0.32f, 0.10f, 0.08f), -Circle(u, v, 0f, 0.43f, 0.05f)), Palette.Bugs[5] * 0.85f);
+            for (int k = -1; k <= 1; k++)
+            {
+                float x = k * 0.07f;
+                p.Body((u, v) => Ellipse(u, v, x, 0.40f, 0.035f, 0.05f, k * 0.4f), Palette.Bugs[5] * 0.85f);
+            }
+            p.Body(body, Palette.Bugs[5]);
+            p.FillClipped(body, (u, v) => Circle(u, v, 0.14f, -0.18f, 0.24f), new Color(1f, 0.55f, 0.35f, 0.22f));
+            p.Highlight(body, -0.15f, 0.07f, 0.09f, 0.06f);
+        }
+
+        private static void Mandarin(FruitPainter p)
+        {
+            // Basık turuncu meyve, iki yaprak
+            System.Func<float, float, float> body = (u, v) => Ellipse(u, v, 0f, -0.06f, 0.40f, 0.33f);
+            p.Body(body, Palette.Bugs[1]);
+            var rnd = new System.Random(5);
+            for (int k = 0; k < 34; k++)
+            {
+                float a = (float)rnd.NextDouble() * 6.283f, r = (float)rnd.NextDouble() * 0.30f;
+                float sx = Mathf.Cos(a) * r, sy = -0.06f + Mathf.Sin(a) * r * 0.8f;
+                p.FillClipped(body, (u, v) => Circle(u, v, sx, sy, 0.008f), new Color(0.92f, 0.42f, 0.04f, 0.7f));
+            }
+            p.Fill((u, v) => Segment(u, v, 0f, 0.25f, 0.01f, 0.32f, 0.02f), Stem);
+            LeafAt(p, 0.13f, 0.33f, 0.25f, 0.13f);
+            LeafAt(p, -0.12f, 0.33f, 2.85f, 0.11f);
+            p.Highlight(body, -0.15f, 0.05f, 0.10f, 0.05f);
+        }
+
+        private static void Grapefruit(FruitPainter p)
+        {
+            // Yarım greyfurt: kalın kabuk, pembe dilimler
+            System.Func<float, float, float> rind = (u, v) => Circle(u, v, 0f, 0f, 0.41f);
+            p.Body(rind, new Color(1.00f, 0.72f, 0.35f));
+            p.Fill((u, v) => Circle(u, v, 0f, 0f, 0.35f), new Color(0.99f, 0.94f, 0.85f));
+            p.Fill((u, v) => Circle(u, v, 0f, 0f, 0.32f), Palette.Bugs[7] * 1.0f + new Color(0f, -0.15f, -0.1f, 0f));
+            for (int k = 0; k < 10; k++)
+            {
+                float a = k * 6.283f / 10f;
+                float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+                p.Fill((u, v) => Segment(u, v, 0f, 0f, ca * 0.32f, sa * 0.32f, 0.008f), new Color(1f, 0.92f, 0.85f));
+            }
+            p.Fill((u, v) => Circle(u, v, 0f, 0f, 0.035f), new Color(1f, 0.93f, 0.86f));
+            p.Highlight(rind, -0.16f, 0.12f, 0.08f, 0.04f);
+        }
+
+        private static float Box(float u, float v, float hx, float hy)
+        {
+            float qx = Mathf.Abs(u) - hx, qy = Mathf.Abs(v) - hy;
+            return new Vector2(Mathf.Max(qx, 0), Mathf.Max(qy, 0)).magnitude + Mathf.Min(Mathf.Max(qx, qy), 0);
+        }
 
         private static readonly Color Leaf = new Color(0.30f, 0.66f, 0.24f);
         private static readonly Color Stem = new Color(0.45f, 0.30f, 0.16f);

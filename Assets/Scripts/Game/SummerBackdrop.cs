@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEngine;
 
@@ -38,6 +38,9 @@ namespace IsikKavanozlari.Game
         private readonly List<Flyer> birds = new List<Flyer>();
         private readonly List<Flyer> butterflies = new List<Flyer>();
         private readonly List<Flyer> motes = new List<Flyer>();
+        private readonly List<Flyer> fallers = new List<Flyer>(); // sonbaharda yaprak, kışın kar
+        private Sprite leafSprite, flakeSprite;
+        private Season season;
         private SpriteRenderer rays, rays2, vignette;
 
         private sealed class Flyer
@@ -150,6 +153,21 @@ namespace IsikKavanozlari.Game
                 });
             }
 
+            // Mevsimlik düşen süsler: sonbaharda yapraklar, kışın kar taneleri
+            leafSprite = LeafSprite();
+            flakeSprite = dot;
+            for (int i = 0; i < 46; i++)
+            {
+                var sr = MakeSprite("Dusen", -91);
+                fallers.Add(new Flyer
+                {
+                    R = sr, X = (float)rnd.NextDouble(), Y = (float)rnd.NextDouble(),
+                    Speed = 0.025f + 0.035f * (float)rnd.NextDouble(), Size = (float)rnd.NextDouble(),
+                    Phase = (float)rnd.NextDouble() * 6f, Seed = (float)rnd.NextDouble() * 10f,
+                });
+            }
+            ApplySeasonDecor();
+
             // Kenar kararması: hareket etmez, kameraya sabittir
             vignette = new GameObject("Vinyet").AddComponent<SpriteRenderer>();
             vignette.transform.SetParent(transform, false);
@@ -166,13 +184,38 @@ namespace IsikKavanozlari.Game
             return sr;
         }
 
+        /// <summary>Mevsim değişince manzarayı yeniden boyar ve süsleri değiştirir.</summary>
+        public void RefreshSeason()
+        {
+            if (Seasons.Current == season) return;
+            Rebuild();
+            ApplySeasonDecor();
+        }
+
+        private void ApplySeasonDecor()
+        {
+            var leafColors = new[] { new Color(0.92f, 0.45f, 0.12f), new Color(0.85f, 0.25f, 0.12f), new Color(0.95f, 0.72f, 0.20f), new Color(0.70f, 0.38f, 0.15f) };
+            for (int i = 0; i < fallers.Count; i++)
+            {
+                var f = fallers[i];
+                f.R.enabled = season != Season.Summer;
+                f.R.sprite = season == Season.Autumn ? leafSprite : flakeSprite;
+                f.R.color = season == Season.Autumn ? leafColors[i % leafColors.Length] : Color.white;
+                f.R.transform.localRotation = Quaternion.identity;
+            }
+            foreach (var b in butterflies) b.R.enabled = season == Season.Summer;
+            foreach (var m in motes) m.R.enabled = season != Season.Winter;
+        }
+
         private void Rebuild()
         {
             builtAspect = cam.aspect;
+            season = Seasons.Current;
+            var paintSeason = season;
             // Görünen genişlik + iki yanda kayma ve rüzgâr payı
             float width = builtAspect / Over + 2f * (MaxShift + Margin);
             pendingPa = width;
-            sceneTask = Task.Run(() => PaintScene(width));
+            sceneTask = Task.Run(() => PaintScene(width, paintSeason));
         }
 
         // ------------------------------------------------------------------ her kare
@@ -370,7 +413,8 @@ namespace IsikKavanozlari.Game
             rays.transform.localPosition = sun;
             rays.transform.localRotation = Quaternion.Euler(0, 0, t * 2.2f);
             rays.transform.localScale = Vector3.one * 1.05f;
-            rays.color = new Color(1f, 0.97f, 0.85f, 0.20f + 0.06f * Mathf.Sin(t * 0.7f));
+            float sunK = season == Season.Winter ? 0.55f : 1f;
+            rays.color = new Color(1f, 0.97f, 0.85f, (0.20f + 0.06f * Mathf.Sin(t * 0.7f)) * sunK);
             rays2.transform.localPosition = sun;
             rays2.transform.localRotation = Quaternion.Euler(0, 0, -t * 1.4f + 17f);
             rays2.transform.localScale = Vector3.one * 0.75f;
@@ -402,6 +446,34 @@ namespace IsikKavanozlari.Game
                 f.R.transform.localPosition = pos;
                 f.R.transform.localScale = new Vector3(f.Size * flap * dir, f.Size, 1f);
                 f.R.transform.localRotation = Quaternion.Euler(0, 0, 10f * Mathf.Sin(t * 2f + f.Phase));
+            }
+
+            // Düşen yapraklar ya da kar taneleri: salınarak iner, rüzgârla yana kayar
+            if (season != Season.Summer)
+            {
+                bool snow = season == Season.Winter;
+                foreach (var f in fallers)
+                {
+                    float speed = snow ? f.Speed * 0.9f : f.Speed * 1.2f;
+                    f.Y -= speed * Time.deltaTime;
+                    f.X += (0.012f + 0.02f * Gust(f.X * vis, t)) * Time.deltaTime;
+                    if (f.Y < -0.03f) { f.Y = 1.03f; f.X = Mathf.Repeat(f.X + 0.37f, 1f); }
+                    if (f.X > 1.05f) f.X -= 1.1f;
+                    float sway = (snow ? 0.008f : 0.02f) * Mathf.Sin(t * (snow ? 1.2f : 2.1f) + f.Phase);
+                    float par = 0.5f + 0.5f * f.Size;
+                    f.R.transform.localPosition = Place(f.X + sway, f.Y, par);
+                    if (snow)
+                    {
+                        f.R.transform.localScale = Vector3.one * (0.009f + 0.014f * f.Size);
+                        var cc = f.R.color; cc.a = 0.75f + 0.25f * f.Size; f.R.color = cc;
+                    }
+                    else
+                    {
+                        float flip = Mathf.Sin(t * 2.5f + f.Phase);
+                        f.R.transform.localScale = new Vector3((0.016f + 0.012f * f.Size) * flip, 0.016f + 0.012f * f.Size, 1f);
+                        f.R.transform.localRotation = Quaternion.Euler(0, 0, 40f * Mathf.Sin(t * 1.3f + f.Seed) + f.Seed * 30f);
+                    }
+                }
             }
 
             // Polenler: rüzgârla yükselip savrulan, parıldayan küçük ışık zerreleri
@@ -511,7 +583,89 @@ namespace IsikKavanozlari.Game
         private static readonly Color SunWarm = new Color(1.00f, 0.95f, 0.80f);
         private static readonly Color Haze = Color.Lerp(HorizonSky, SkyMid, 0.15f);
 
-        private static Painted[] PaintScene(float pa)
+        private static Painted[] PaintScene(float pa, Season season)
+        {
+            var painted = PaintSummer(pa, season);
+            if (season != Season.Summer)
+                foreach (var p in painted) Grade(p, season);
+            return painted;
+        }
+
+        /// <summary>Yumuşak değer gürültüsü (kare kare desen vermez).</summary>
+        private static float SmoothHash(float x, float y)
+        {
+            int xi = Mathf.FloorToInt(x), yi = Mathf.FloorToInt(y);
+            float fx = x - xi, fy = y - yi;
+            fx = fx * fx * (3f - 2f * fx);
+            fy = fy * fy * (3f - 2f * fy);
+            return Mathf.Lerp(Mathf.Lerp(Hash(xi, yi), Hash(xi + 1, yi), fx), Mathf.Lerp(Hash(xi, yi + 1), Hash(xi + 1, yi + 1), fx), fy);
+        }
+
+        private static float Hash(int x, int y)
+        {
+            unchecked
+            {
+                uint h = (uint)(x * 374761393 + y * 668265263);
+                h = (h ^ (h >> 13)) * 1274126177u;
+                return (h ^ (h >> 16)) / 4294967295f;
+            }
+        }
+
+        /// <summary>
+        /// Yaz manzarasını mevsime boyar: sonbaharda yeşiller turuncu, kızıl ve altın olur;
+        /// kışın yer ve ağaçlar karla örtülür, gökyüzü soluklaşır.
+        /// </summary>
+        private static void Grade(Painted p, Season season)
+        {
+            var px = p.Pixels;
+            int w = p.W;
+            int kind = p.Order; // -110 gök, -102 dağ, -100 tepe, -99 çayır, -98 ağaç, -97 ot
+            float treeHue = Hash(Mathf.RoundToInt(p.X0 * 10000f), 7);
+            var snow = new Color(0.92f, 0.95f, 1.00f);
+            Parallel.For(0, p.H, y =>
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int i = y * w + x;
+                    var c = px[i];
+                    float lum = c.r * 0.3f + c.g * 0.59f + c.b * 0.11f;
+                    float veg = Mathf.Clamp01((c.g - Mathf.Max(c.r, c.b)) * 7f);
+                    if (season == Season.Autumn)
+                    {
+                        if (kind == -110) c = new Color(Mathf.Clamp01(c.r * 1.05f + 0.02f), c.g, c.b * 0.94f, c.a);
+                        else if (kind == -98 || kind == -100)
+                        {
+                            float t = kind == -98 ? Mathf.Repeat(treeHue + SmoothHash(x / 7f, y / 7f) * 0.3f, 1f) : SmoothHash(x / 5f, y / 3f);
+                            var target = t < 0.25f ? new Color(0.78f, 0.22f, 0.10f)
+                                       : t < 0.65f ? new Color(0.90f, 0.46f, 0.12f) : new Color(0.93f, 0.70f, 0.20f);
+                            float k = Mathf.Clamp(lum / 0.36f, 0.45f, 1.35f);
+                            c = Color.Lerp(c, new Color(target.r * k, target.g * k, target.b * k, c.a), veg * 0.88f);
+                        }
+                        else if (kind == -99 || kind == -97)
+                        {
+                            float k = Mathf.Clamp(lum / 0.45f, 0.5f, 1.3f);
+                            var target = Color.Lerp(new Color(0.55f, 0.50f, 0.20f), new Color(0.80f, 0.64f, 0.30f), SmoothHash(x / 26f, y / 9f));
+                            c = Color.Lerp(c, new Color(target.r * k, target.g * k, target.b * k, c.a), veg * 0.6f);
+                        }
+                    }
+                    else // kış
+                    {
+                        if (kind == -110) c = Color.Lerp(c, new Color(0.80f, 0.87f, 0.95f, c.a), 0.35f);
+                        else if (kind == -102) c = Color.Lerp(c, new Color(snow.r * (0.8f + 0.3f * lum), snow.g * (0.8f + 0.3f * lum), snow.b, c.a), 0.55f);
+                        else
+                        {
+                            float amount = kind == -99 ? 0.94f : kind == -100 ? 0.8f : kind == -98 ? 0.55f : 0.7f;
+                            float shade = Mathf.Clamp(0.90f + 0.45f * (lum - 0.35f), 0.72f, 1.04f);
+                            c = Color.Lerp(c, new Color(snow.r * shade, snow.g * shade, snow.b * Mathf.Min(1f, shade + 0.05f), c.a), veg * amount);
+                            if (kind == -97) c.a *= 0.55f; // otların çoğu karın altında
+                        }
+                    }
+                    px[i] = c;
+                }
+            });
+        }
+
+        private static Painted[] PaintSummer(float pa, Season season)
         {
             const float pix = 1f / TH;
             var n = new Noise(7);
@@ -639,7 +793,9 @@ namespace IsikKavanozlari.Game
             {
                 new Color(1f, 1f, 0.97f), new Color(1f, 0.86f, 0.30f), new Color(0.95f, 0.55f, 0.70f), new Color(0.72f, 0.62f, 0.95f),
             };
-            int flowers = Mathf.RoundToInt(150f * pa);
+            if (season == Season.Autumn)
+                petals = new[] { new Color(0.95f, 0.55f, 0.15f), new Color(0.85f, 0.30f, 0.15f), new Color(0.95f, 0.80f, 0.30f), new Color(0.65f, 0.35f, 0.15f) };
+            int flowers = season == Season.Winter ? 0 : Mathf.RoundToInt((season == Season.Autumn ? 110f : 150f) * pa);
             for (int i = 0; i < flowers; i++)
             {
                 float fy = Mathf.Pow((float)rnd.NextDouble(), 1.4f) * (Horizon - 0.05f);
@@ -810,6 +966,26 @@ namespace IsikKavanozlari.Game
                     float ab = Mathf.Clamp01(-body * s * 0.5f + 0.5f);
                     c = Color.Lerp(c, edge, ab);
                     px[y * s + x] = new Color(c.r, c.g, c.b, Mathf.Max(aw, ab));
+                }
+            return SpriteFrom(px, s, s, s);
+        }
+
+        /// <summary>Düşen yaprak: sivri uçlu yaprak ve orta damar (renk sprite rengiyle verilir).</summary>
+        private static Sprite LeafSprite()
+        {
+            const int s = 48;
+            var px = new Color[s * s];
+            for (int y = 0; y < s; y++)
+                for (int x = 0; x < s; x++)
+                {
+                    float u = (x + 0.5f) / s * 2f - 1f, v = (y + 0.5f) / s * 2f - 1f;
+                    float width = 0.55f * Mathf.Sin(Mathf.Clamp01((v + 0.9f) / 1.8f) * Mathf.PI);
+                    float d = Mathf.Abs(u) - width;
+                    float a = Mathf.Clamp01(-d * s * 0.5f + 0.5f) * (Mathf.Abs(v) < 0.9f ? 1f : 0f);
+                    float vein = Mathf.Clamp01(1f - Mathf.Abs(u) * s * 0.4f) * 0.35f;
+                    float shade = 0.85f + 0.25f * (u + v) * 0.5f;
+                    var c = new Color(shade, shade, shade) * (1f - vein);
+                    px[y * s + x] = new Color(c.r, c.g, c.b, a);
                 }
             return SpriteFrom(px, s, s, s);
         }

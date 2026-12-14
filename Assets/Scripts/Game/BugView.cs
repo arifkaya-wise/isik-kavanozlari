@@ -38,6 +38,9 @@ namespace IsikKavanozlari.Game
             core = Child("Meyve", ProceduralArt.Fruit(color), Color.white, size * 1.3f, 1);
         }
 
+        /// <summary>Mevsim değişince meyve çizimini yeniler.</summary>
+        public void RefreshArt() => core.sprite = ProceduralArt.Fruit(ColorIndex);
+
         private SpriteRenderer Child(string name, Sprite sprite, Color color, float scale, int order)
         {
             var go = new GameObject(name);

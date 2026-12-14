@@ -53,7 +53,11 @@ namespace IsikKavanozlari.Game
             cam.transform.position = new Vector3(0, 0, -10);
 
             cam.backgroundColor = Palette.SkyEvening;
-            SummerBackdrop.Create(transform, cam);
+            // Geliştirme denemesi: "-season N" (0 otomatik, 1 yaz, 2 sonbahar, 3 kış)
+            var args0 = System.Environment.GetCommandLineArgs();
+            int si = System.Array.IndexOf(args0, "-season");
+            if (si >= 0 && si + 1 < args0.Length && int.TryParse(args0[si + 1], out var forcedSeason)) Seasons.Choice = forcedSeason;
+            backdrop = SummerBackdrop.Create(transform, cam);
             sound = SoundSynth.Create(transform);
             sky = SkyFireflies.Create(transform, cam);
             fx = JuiceFx.Create(transform);
@@ -66,8 +70,9 @@ namespace IsikKavanozlari.Game
             var cmd = System.Environment.GetCommandLineArgs();
             int li = System.Array.IndexOf(cmd, "-level");
             if (li >= 0 && li + 1 < cmd.Length && int.TryParse(cmd[li + 1], out var forced)) level = forced;
-            LoadLevel(level);
+            LoadLevel(level, System.Array.IndexOf(cmd, "-daily") >= 0);
             sound.LevelStart();
+            showStreak = Daily.PendingDay > 0; // bugünün giriş ödülü henüz alınmadı
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-fxtest") >= 0) StartCoroutine(FxTest());
         }
 
@@ -93,8 +98,9 @@ namespace IsikKavanozlari.Game
 
         // ---------------------------------------------------------------- bölüm kurulumu
 
-        private void LoadLevel(int lvl)
+        private void LoadLevel(int lvl, bool daily = false)
         {
+            dailyMode = daily;
             if (boardRoot != null) Destroy(boardRoot.gameObject);
             boardRoot = new GameObject("Tahta").transform;
             boardRoot.SetParent(transform, false);
@@ -108,8 +114,8 @@ namespace IsikKavanozlari.Game
             combo = 0;
             popups.Clear();
 
-            board = LevelGenerator.Generate(lvl);
-            rule = LevelGenerator.RuleFor(lvl);
+            board = daily ? LevelGenerator.GenerateDaily(Daily.Today) : LevelGenerator.Generate(lvl);
+            rule = daily ? LevelGenerator.DailyRule(Daily.Today) : LevelGenerator.RuleFor(lvl);
             outOfMovesShown = false;
             extraMovesUsed = false;
             var positions = Layout(board.Jars.Count, board.Capacity);
@@ -375,6 +381,11 @@ namespace IsikKavanozlari.Game
         /// <summary>Yeni kural tanıtım kartı ya da "hamlen bitti" kartı.</summary>
         private void DrawRuleCards(float w, float h, float bh)
         {
+            if (showStreak)
+            {
+                DrawStreakCard(w, h, bh);
+                return;
+            }
             if (showRuleIntro)
             {
                 float pw = Mathf.Min(w * 0.86f, bh * 9f);
@@ -417,7 +428,7 @@ namespace IsikKavanozlari.Game
                 }
                 float half = (cw - bh * 0.3f) * 0.5f;
                 if (IconButton(new Rect(x, y, half, bh), iconUndo, "Geri al", buttonStyle)) { outOfMovesShown = false; Undo(); }
-                if (IconButton(new Rect(x + half + bh * 0.3f, y, half, bh), iconRestart, "Baştan", buttonStyle)) LoadLevel(level);
+                if (IconButton(new Rect(x + half + bh * 0.3f, y, half, bh), iconRestart, "Baştan", buttonStyle)) LoadLevel(level, dailyMode);
             }
         }
 
@@ -455,7 +466,7 @@ namespace IsikKavanozlari.Game
             GUI.color = Color.white;
         }
 
-        private bool RuleCardOpen => showRuleIntro || (outOfMovesShown && board != null && board.OutOfMoves && !solved);
+        private bool RuleCardOpen => showStreak || showRuleIntro || (outOfMovesShown && board != null && board.OutOfMoves && !solved);
 
         private void AnimateMove(Move move, float baseDelay, bool byPlayer = false)
         {
@@ -720,12 +731,12 @@ namespace IsikKavanozlari.Game
                 delayText += 0.35f;
             }
 
-            var reward = Helpers.RewardForLevel(level);
+            var reward = dailyMode ? "Günün bulmacası çözüldü! " + Daily.SolvePuzzle() : Helpers.RewardForLevel(level);
             popups.Add(new Popup { Text = reward, World = new Vector3(0, cam.orthographicSize * 0.35f, 0), Start = Time.time + delayText + 0.3f });
 
             int gained = completedThisLevel;
             PlayerPrefs.SetInt(LightKey, PlayerPrefs.GetInt(LightKey, 0) + gained);
-            PlayerPrefs.SetInt(LevelKey, level + 1);
+            if (!dailyMode) PlayerPrefs.SetInt(LevelKey, level + 1);
             PlayerPrefs.Save();
             sky.SetCount(TargetSkyCount());
 
@@ -735,7 +746,7 @@ namespace IsikKavanozlari.Game
 
         private void NextLevel()
         {
-            level = PlayerPrefs.GetInt(LevelKey, level + 1);
+            if (!dailyMode) level = PlayerPrefs.GetInt(LevelKey, level + 1);
             LoadLevel(level);
             sound.LevelStart();
         }
@@ -769,9 +780,9 @@ namespace IsikKavanozlari.Game
 
             // Üst: yarı saydam etiketler ve yuvarlak duraklat düğmesi
             float chipH = bh * 0.85f, top = h * 0.03f;
-            float chipW = Mathf.Min(w * 0.3f, bh * 3.2f), chipW2 = Mathf.Min(w * 0.26f, bh * 2.8f);
+            float chipW = Mathf.Min(w * 0.27f, bh * 3.2f), chipW2 = Mathf.Min(w * 0.23f, bh * 2.8f);
             float left = Mathf.Min(w * 0.04f, bh * 0.5f);
-            if (garden == null) GUI.Label(new Rect(left, top, chipW, chipH), "Bölüm " + level, chipStyle);
+            if (garden == null) GUI.Label(new Rect(left, top, chipW, chipH), dailyMode ? "Günlük" : "Bölüm " + level, chipStyle);
             if (garden == null && board != null && board.MoveLimit > 0)
             {
                 // Meydan okuma: kalan hamle (azalınca turuncuya döner)
@@ -790,8 +801,12 @@ namespace IsikKavanozlari.Game
             }
             if (!paused && IconButton(settingsRect, iconPause, null, roundStyle, 0.42f)) SetPaused(true);
             gardenRect = new Rect(settingsRect.x - bh * 1.2f, settingsRect.y, bh, bh);
+            dailyRect = new Rect(gardenRect.x - bh * 1.2f, settingsRect.y, bh, bh);
             if (!paused)
             {
+                if (IconButton(dailyRect, iconCalendar, null, roundStyle, 0.5f)) OpenDaily();
+                if (!Daily.PuzzleSolvedToday && !dailyMode)
+                    GUI.Label(new Rect(dailyRect.xMax - bh * 0.34f, dailyRect.y + bh * 0.02f, bh * 0.3f, bh * 0.3f), GUIContent.none, badgeStyle);
                 if (IconButton(gardenRect, iconFlower, null, roundStyle, 0.5f)) OpenGarden();
                 if (GardenData.HasUnseen) // görülmemiş büyüme: küçük kırmızı nokta
                     GUI.Label(new Rect(gardenRect.xMax - bh * 0.34f, gardenRect.y + bh * 0.02f, bh * 0.3f, bh * 0.3f), GUIContent.none, badgeStyle);
@@ -819,13 +834,13 @@ namespace IsikKavanozlari.Game
                 GUI.enabled = true;
                 if (IconButton(shuffleRect, iconShuffle, "Karıştır", smallButtonStyle)) ShuffleBoard();
                 DrawCount(shuffleRect, Helpers.Count(Helper.Shuffle), bh);
-                if (IconButton(restartRect, iconRestart, "Baştan", smallButtonStyle)) LoadLevel(level);
+                if (IconButton(restartRect, iconRestart, "Baştan", smallButtonStyle)) LoadLevel(level, dailyMode);
             }
             DrawToast(w, h, bh);
 
             float nw = Mathf.Min(w * 0.6f, bh * 6f);
             nextRect = new Rect((w - nw) * 0.5f, h * 0.44f, nw, bh * 1.3f);
-            if (showNext && IconButton(nextRect, iconPlayWhite, "Sonraki bölüm", bigButtonStyle)) NextLevel();
+            if (showNext && IconButton(nextRect, iconPlayWhite, dailyMode ? "Maceraya dön" : "Sonraki bölüm", bigButtonStyle)) NextLevel();
             gardenNextRect = new Rect((w - nw) * 0.5f, nextRect.yMax + bh * 0.35f, nw, bh);
             if (showNext && GardenData.HasUnseen && IconButton(gardenNextRect, iconFlower, "Bahçeme bak", buttonStyle, 0.5f)) OpenGarden();
 
@@ -838,7 +853,88 @@ namespace IsikKavanozlari.Game
         private GardenView garden;
         private Rect gardenRect, gardenNextRect, gardenBackRect;
         private GUIStyle badgeStyle, plantLabelStyle, wrapStyle, ruleChipStyle, smallButtonStyle, countStyle, countEmptyStyle;
-        private Texture2D iconShuffle;
+        private Texture2D iconShuffle, iconCalendar, iconGift;
+        private GUIStyle dayStyle, dayTodayStyle, dayBoxStyle, valueStyle;
+        private SummerBackdrop backdrop;
+        private bool dailyMode, showStreak;
+        private Rect dailyRect;
+
+        // ---------------------------------------------------------------- günlük ödüller ve mevsim
+
+        private void OpenDaily()
+        {
+            if (dailyMode) { ShowToast("Günün bulmacasındasın"); return; }
+            if (Daily.PuzzleSolvedToday) { ShowToast("Bugünün bulmacasını çözdün! Yarın yenisi gelecek."); return; }
+            if (solved) return;
+            LoadLevel(level, true);
+            sound.LevelStart();
+        }
+
+        /// <summary>Art arda giriş ödülü kartı: 7 günlük seri, bugünün kutusu turuncu.</summary>
+        private void DrawStreakCard(float w, float h, float bh)
+        {
+            int today = Daily.PendingDay;
+            if (today == 0) { showStreak = false; return; }
+            float pw = Mathf.Min(w * 0.92f, bh * 10f);
+            panelRect = new Rect((w - pw) * 0.5f, h * 0.26f, pw, bh * 6.2f);
+            GUI.Box(panelRect, GUIContent.none, panelStyle);
+            float x = panelRect.x + pw * 0.05f, cw = pw * 0.9f, y = panelRect.y + bh * 0.5f;
+            GUI.Label(new Rect(x, y, cw, bh), "Günlük ödül", titleStyle);
+            y += bh * 0.95f;
+            GUI.Label(new Rect(x, y, cw, bh * 0.7f), today == 1 ? "Her gün gel, ödüller büyüsün!" : "Seri: " + today + ". gün", wrapStyle);
+            y += bh * 0.9f;
+            float gap = cw * 0.015f, bw = (cw - gap * 6f) / 7f, boxH = bh * 1.75f;
+            for (int d = 1; d <= 7; d++)
+            {
+                var r = new Rect(x + (d - 1) * (bw + gap), y, bw, boxH);
+                bool isToday = d == today, past = d < today;
+                GUI.color = past ? new Color(1f, 1f, 1f, 0.55f) : Color.white;
+                string text = d + ". gün\n" + (past ? "✓" : Daily.RewardShort(d));
+                GUI.Label(r, text, isToday ? dayTodayStyle : dayBoxStyle);
+                GUI.color = Color.white;
+            }
+            y += boxH + bh * 0.45f;
+            if (IconButton(new Rect(x + cw * 0.18f, y, cw * 0.64f, bh * 1.1f), iconGift, "Ödülü al", bigButtonStyle, 0.55f))
+            {
+                int day = Daily.Claim();
+                showStreak = false;
+                if (day > 0)
+                {
+                    ShowToast("Günlük ödül: " + Daily.RewardText(day));
+                    sound.Note(0, 0.45f, 1f); sound.Note(4, 0.4f, 1.5f); sound.Note(7, 0.4f, 2f);
+                    fx.Burst(new Vector3(0, 0, 0), new Color(1f, 0.8f, 0.3f));
+                }
+            }
+        }
+
+        private static string SeasonLabel()
+        {
+            int c = Seasons.Choice;
+            return c == 0 ? "Otomatik (" + Seasons.Names[(int)Seasons.Current] + ")" : Seasons.ChoiceNames[c];
+        }
+
+        /// <summary>Mevsim değişti: manzarayı yeniden boya, meyveleri mevsimlik olanlarla değiştir.</summary>
+        private void ApplySeason()
+        {
+            backdrop.RefreshSeason();
+            foreach (var list in bugs)
+                foreach (var bug in list)
+                    if (bug != null) bug.RefreshArt();
+        }
+
+        /// <summary>Ayar satırı: solda ikon ve ad, sağda değer; dokununca değer değişir.</summary>
+        private bool ValueRow(Rect r, Texture icon, string label, string value)
+        {
+            float ih = r.height * 0.62f;
+            GUI.DrawTexture(new Rect(r.x, r.y + (r.height - ih) * 0.5f, ih, ih), icon);
+            GUI.Label(new Rect(r.x + ih * 1.45f, r.y, r.width * 0.4f, r.height), label, rowStyle);
+            if (valueStyle == null || valueStyle.fontSize != Mathf.RoundToInt(chipStyle.fontSize * 0.75f))
+                valueStyle = new GUIStyle(chipStyle) { fontSize = Mathf.RoundToInt(chipStyle.fontSize * 0.75f) };
+            float vw = Mathf.Min(r.width * 0.55f, valueStyle.CalcSize(new GUIContent(value)).x + r.height * 0.8f);
+            var vr = new Rect(r.xMax - vw, r.y, vw, r.height);
+            GUI.Label(vr, value, valueStyle);
+            return GUI.Button(r, GUIContent.none, GUIStyle.none);
+        }
         private bool extraMovesUsed;
 
         private void OpenGarden()
@@ -862,7 +958,7 @@ namespace IsikKavanozlari.Game
         {
             float top = h * 0.03f, chipH = bh * 0.85f;
             float tw = Mathf.Min(w * 0.7f, bh * 6f);
-            GUI.Label(new Rect((w - tw) * 0.5f, top, tw, chipH), "Yaz Bahçem", chipStyle);
+            GUI.Label(new Rect((w - tw) * 0.5f, top, tw, chipH), Seasons.GardenTitle, chipStyle);
             float sw = Mathf.Min(w * 0.8f, bh * 7f);
             GUI.Label(new Rect((w - sw) * 0.5f, top + chipH + bh * 0.15f, sw, chipH * 0.8f),
                       "Büyüme " + GardenData.TotalStages + "/" + GardenData.MaxStages + "   ·   Çiçek " + GardenData.Flowers, plantLabelStyle);
@@ -959,7 +1055,7 @@ namespace IsikKavanozlari.Game
         private void DrawPauseMenu(float w, float h, float bh)
         {
             float pw = Mathf.Min(w * 0.82f, bh * 9f);
-            panelRect = new Rect((w - pw) * 0.5f, h * 0.24f, pw, confirmQuit ? bh * 4.4f : bh * 7.6f);
+            panelRect = new Rect((w - pw) * 0.5f, h * 0.22f, pw, confirmQuit ? bh * 4.4f : bh * 8.7f);
             GUI.Box(panelRect, GUIContent.none, panelStyle);
 
             float x = panelRect.x + pw * 0.09f, cw = pw * 0.82f;
@@ -993,6 +1089,13 @@ namespace IsikKavanozlari.Game
                 if (sound.SfxOn) sound.Note(0, 0.5f, 1f); // açılınca küçük bir örnek ses
             }
 
+            y += bh * 1.1f;
+            if (ValueRow(new Rect(x, y, cw, bh * 0.85f), iconFlower, "Mevsim", SeasonLabel()))
+            {
+                Seasons.Choice = (Seasons.Choice + 1) % 4;
+                ApplySeason();
+            }
+
             y += bh * 1.45f;
             float qw = cw * 0.62f;
             if (IconButton(new Rect(x + (cw - qw) * 0.5f, y, qw, bh * 0.95f), iconExit, "Oyundan çık", quitStyle))
@@ -1023,7 +1126,7 @@ namespace IsikKavanozlari.Game
         private bool OverGuiButton(Vector3 screen)
         {
             var p = new Vector2(screen.x, Screen.height - screen.y); // GUI y ekseni ters
-            if (settingsRect.Contains(p) || gardenRect.Contains(p) || ((paused || RuleCardOpen) && panelRect.Contains(p))) return true;
+            if (settingsRect.Contains(p) || gardenRect.Contains(p) || dailyRect.Contains(p) || ((paused || RuleCardOpen) && panelRect.Contains(p))) return true;
             return undoRect.Contains(p) || jarRect.Contains(p) || shuffleRect.Contains(p) || restartRect.Contains(p) || (showNext && nextRect.Contains(p));
         }
 
@@ -1083,6 +1186,16 @@ namespace IsikKavanozlari.Game
             iconPlus = UiSkin.MakeIcon(UiSkin.Icon.Plus, dark);
             iconRestart = UiSkin.MakeIcon(UiSkin.Icon.Restart, dark);
             iconShuffle = UiSkin.MakeIcon(UiSkin.Icon.Shuffle, dark);
+            iconCalendar = UiSkin.MakeIcon(UiSkin.Icon.Calendar, new Color(0.25f, 0.45f, 0.75f));
+            iconGift = UiSkin.MakeIcon(UiSkin.Icon.Gift, Color.white);
+            dayStyle = new GUIStyle(labelStyle) { fontSize = Mathf.RoundToInt(fs * 0.52f), alignment = TextAnchor.MiddleCenter, wordWrap = true, fontStyle = FontStyle.Bold };
+            dayStyle.normal.textColor = UiSkin.TextDark;
+            dayTodayStyle = new GUIStyle(dayStyle);
+            dayTodayStyle.normal.textColor = Color.white;
+            dayTodayStyle.normal.background = countStyle.normal.background;
+            dayTodayStyle.border = new RectOffset(13, 13, 13, 13);
+            dayBoxStyle = new GUIStyle(dayStyle) { border = new RectOffset(18, 18, 18, 18) };
+            dayBoxStyle.normal.background = UiSkin.Chip();
             iconPlayWhite = UiSkin.MakeIcon(UiSkin.Icon.Play, Color.white);
             iconExit = UiSkin.MakeIcon(UiSkin.Icon.Exit, UiSkin.TextDanger);
             iconMusic = UiSkin.MakeIcon(UiSkin.Icon.Music, dark);
