@@ -61,6 +61,10 @@ namespace IsikKavanozlari.Game
 
             level = PlayerPrefs.GetInt(LevelKey, 1);
             GardenData.MigrateFromLevel(level);
+            // Geliştirme denemesi: "-level N" ile belirli bir bölümden başlat (kaydı değiştirmez)
+            var cmd = System.Environment.GetCommandLineArgs();
+            int li = System.Array.IndexOf(cmd, "-level");
+            if (li >= 0 && li + 1 < cmd.Length && int.TryParse(cmd[li + 1], out var forced)) level = forced;
             LoadLevel(level);
             sound.LevelStart();
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-fxtest") >= 0) StartCoroutine(FxTest());
@@ -104,6 +108,8 @@ namespace IsikKavanozlari.Game
             popups.Clear();
 
             board = LevelGenerator.Generate(lvl);
+            rule = LevelGenerator.RuleFor(lvl);
+            outOfMovesShown = false;
             var positions = Layout(board.Jars.Count, board.Capacity);
             for (int i = 0; i < board.Jars.Count; i++)
                 AddJarView(positions[i]);
@@ -121,11 +127,16 @@ namespace IsikKavanozlari.Game
                     list.Add(bug);
                 }
             }
+            RefreshRules(false);
+            // Yeni bir kural ilk kez geliyorsa kısa bir tanıtım kartı göster
+            if (rule != LevelRule.None && PlayerPrefs.GetInt("kural_" + rule, 0) == 0) showRuleIntro = true;
         }
 
         private void AddJarView(Vector3 pos)
         {
-            jars.Add(JarView.Create(boardRoot, board.Capacity, pos));
+            int index = jars.Count;
+            int cap = index < board.Jars.Count ? board.Jars[index].Capacity : board.Capacity;
+            jars.Add(JarView.Create(boardRoot, cap, pos));
             bugs.Add(new List<BugView>());
         }
 
@@ -189,7 +200,7 @@ namespace IsikKavanozlari.Game
             }
         }
 
-        private int SelectedRun(int jar) => jar == selected ? board.Jars[jar].TopRunLength() : 0;
+        private int SelectedRun(int jar) => jar == selected ? board.MovableRun(jar) : 0;
 
         // ---------------------------------------------------------------- girdi
 
@@ -213,7 +224,7 @@ namespace IsikKavanozlari.Game
             }
 
             UpdateSky();
-            if (solved || paused || garden != null) return; // duraklatılmışken ya da bahçedeyken tahta dokunuş almaz
+            if (solved || paused || garden != null || RuleCardOpen) return; // duraklatılmışken ya da bahçedeyken tahta dokunuş almaz
             if (!Input.GetMouseButtonDown(0)) return; // dokunuşlar da fare tıklaması olarak gelir
             if (OverGuiButton(Input.mousePosition)) return;
 
@@ -232,9 +243,17 @@ namespace IsikKavanozlari.Game
         private void TrySelect(int jar)
         {
             var j = board.Jars[jar];
-            if (j.IsEmpty || j.IsComplete) { jars[jar].Nudge(); sound.Bump(); return; }
+            int run = board.MovableRun(jar);
+            if (j.IsEmpty || j.IsComplete || run == 0)
+            {
+                // Boş, kapalı, kilitli kavanoz ya da üstte buzlu meyve: nazik bir "olmaz"
+                jars[jar].Nudge();
+                sound.Bump();
+                if (board.IsLocked(jar)) ShowHint(jars[jar].LockWorld, "Kilitli");
+                else if (!j.IsEmpty && !j.IsComplete) ShowHint(jars[jar].transform.position + Vector3.up * (jars[jar].Height + 0.4f), "Buzlu!");
+                return;
+            }
             selected = jar;
-            int run = j.TopRunLength();
             var list = bugs[jar];
             for (int r = 0; r < run; r++)
             {
@@ -257,6 +276,7 @@ namespace IsikKavanozlari.Game
         {
             if (!board.TryMove(from, to, out var move))
             {
+                if (board.OutOfMoves) { outOfMovesShown = true; return; }
                 // Geçersiz hamle: hedefte nazik bir sallanma; grup havada kalır. Kombo biter.
                 combo = 0;
                 jars[to].Nudge();
@@ -279,7 +299,149 @@ namespace IsikKavanozlari.Game
             for (int k = 0; k < bugs[from].Count; k++) bugs[from][k].FlyTo(jars[from].SlotPosition(k), 0.22f, 0f);
 
             if (board.IsSolved) StartCoroutine(Celebrate());
+            else if (board.OutOfMoves) StartCoroutine(ShowOutOfMovesSoon());
         }
+
+        // ---------------------------------------------------------------- özel kurallar
+
+        private LevelRule rule;
+        private bool showRuleIntro, outOfMovesShown;
+
+        private IEnumerator ShowOutOfMovesSoon()
+        {
+            yield return new WaitForSeconds(0.9f);
+            if (board != null && board.OutOfMoves && !solved) outOfMovesShown = true;
+        }
+
+        /// <summary>Buzları ve kilitleri tahtanın durumuna göre günceller (eriyen buz, açılan kilit canlanır).</summary>
+        private void RefreshRules(bool animate)
+        {
+            if (board == null) return;
+            bool melted = false, opened = false;
+            for (int i = 0; i < jars.Count && i < board.Jars.Count; i++)
+            {
+                bool locked = board.IsLocked(i);
+                if (jars[i].Locked && !locked && animate)
+                {
+                    opened = true;
+                    fx.Burst(jars[i].LockWorld, new Color(1f, 0.85f, 0.35f));
+                }
+                jars[i].SetLocked(locked, animate);
+                var list = bugs[i];
+                for (int k = 0; k < list.Count && k < board.Jars[i].Count; k++)
+                {
+                    bool frozen = board.IsFrozen(i, k);
+                    if (list[k].Frozen && !frozen && animate)
+                    {
+                        melted = true;
+                        fx.Splash(list[k].transform.position, new Color(0.8f, 0.93f, 1f), 0.8f);
+                    }
+                    list[k].SetFrozen(frozen, animate);
+                }
+            }
+            if (melted) sound.Note(9, 0.45f, 2f);
+            if (opened) { sound.Note(4, 0.5f, 1.5f); sound.Note(7, 0.4f, 2f); }
+        }
+
+        private void ShowHint(Vector3 world, string text) =>
+            popups.Add(new Popup { Text = text, World = world, Start = Time.time });
+
+        private static string RuleTitle(LevelRule r)
+        {
+            switch (r)
+            {
+                case LevelRule.SmallJars: return "Küçük kavanoz";
+                case LevelRule.Ice: return "Buzlu meyve";
+                case LevelRule.Lock: return "Kilitli kavanoz";
+                case LevelRule.Challenge: return "Meydan okuma";
+                default: return "";
+            }
+        }
+
+        private static string RuleText(LevelRule r)
+        {
+            switch (r)
+            {
+                case LevelRule.SmallJars: return "Küçük kavanozlara yalnızca tek meyve sığar. Ara durak olarak kullan; bölüm bitince boş kalmalı.";
+                case LevelRule.Ice: return "Buzlu meyveler yerinden oynamaz. Bir kavanoz kapandığında yayılan ışık buzları eritir.";
+                case LevelRule.Lock: return "Kilitli kavanoz ne meyve verir ne alır. Başka bir kavanozu tamamlayınca kilidi açılır.";
+                case LevelRule.Challenge: return "Bu bölümde hamle sayın sınırlı. Her hamleyi düşünerek yap!";
+                default: return "";
+            }
+        }
+
+        /// <summary>Yeni kural tanıtım kartı ya da "hamlen bitti" kartı.</summary>
+        private void DrawRuleCards(float w, float h, float bh)
+        {
+            if (showRuleIntro)
+            {
+                float pw = Mathf.Min(w * 0.86f, bh * 9f);
+                panelRect = new Rect((w - pw) * 0.5f, h * 0.28f, pw, bh * 5.0f);
+                GUI.Box(panelRect, GUIContent.none, panelStyle);
+                float x = panelRect.x + pw * 0.08f, cw = pw * 0.84f, y = panelRect.y + bh * 0.5f;
+                GUI.Label(new Rect(x, y, cw, bh), "Yeni: " + RuleTitle(rule), titleStyle);
+                y += bh * 1.1f;
+                GUI.Label(new Rect(x, y, cw, bh * 2.2f), RuleText(rule), wrapStyle);
+                y += bh * 2.0f;
+                if (IconButton(new Rect(x + cw * 0.15f, y, cw * 0.7f, bh * 1.05f), iconPlayWhite, "Anladım", bigButtonStyle))
+                {
+                    showRuleIntro = false;
+                    PlayerPrefs.SetInt("kural_" + rule, 1);
+                    PlayerPrefs.Save();
+                }
+                return;
+            }
+            if (outOfMovesShown && board != null && board.OutOfMoves && !solved)
+            {
+                float pw = Mathf.Min(w * 0.86f, bh * 9f);
+                panelRect = new Rect((w - pw) * 0.5f, h * 0.3f, pw, bh * 5.2f);
+                GUI.Box(panelRect, GUIContent.none, panelStyle);
+                float x = panelRect.x + pw * 0.08f, cw = pw * 0.84f, y = panelRect.y + bh * 0.5f;
+                GUI.Label(new Rect(x, y, cw, bh), "Hamlen bitti!", titleStyle);
+                y += bh * 1.0f;
+                GUI.Label(new Rect(x, y, cw, bh * 1.2f), "Geri alarak hamle kazanabilir ya da baştan deneyebilirsin.", wrapStyle);
+                y += bh * 1.6f;
+                float half = (cw - bh * 0.3f) * 0.5f;
+                if (IconButton(new Rect(x, y, half, bh), iconUndo, "Geri al", buttonStyle)) { outOfMovesShown = false; Undo(); }
+                if (IconButton(new Rect(x + half + bh * 0.3f, y, half, bh), iconRestart, "Baştan", buttonStyle)) LoadLevel(level);
+            }
+        }
+
+        /// <summary>Kilitlerin altında kalan kavanoz sayısı ve bölümün özel kuralının kısa adı.</summary>
+        private void DrawRuleLabels(float bh)
+        {
+            if (board == null || garden != null) return;
+            for (int i = 0; i < jars.Count && i < board.Jars.Count; i++)
+            {
+                if (!board.IsLocked(i)) continue;
+                var sp = cam.WorldToScreenPoint(jars[i].LockWorld + Vector3.down * 0.5f);
+                var r = new Rect(sp.x - bh, Screen.height - sp.y - bh * 0.25f, bh * 2f, bh * 0.5f);
+                ShadowLabel(r, board.LockRemaining(i) + " kavanoz", Color.white);
+            }
+            if (rule != LevelRule.None && !solved)
+            {
+                float top = Screen.height * 0.03f + bh * 0.85f + bh * 0.12f;
+                float left = Mathf.Min(Screen.width * 0.04f, bh * 0.5f);
+                if (ruleChipStyle == null || ruleChipStyle.fontSize != Mathf.RoundToInt(chipStyle.fontSize * 0.72f))
+                    ruleChipStyle = new GUIStyle(chipStyle) { fontSize = Mathf.RoundToInt(chipStyle.fontSize * 0.72f) };
+                var text = RuleTitle(rule);
+                float tw = ruleChipStyle.CalcSize(new GUIContent(text)).x + bh * 0.6f;
+                GUI.color = new Color(1f, 0.93f, 0.75f);
+                GUI.Label(new Rect(left, top, tw, bh * 0.6f), text, ruleChipStyle);
+                GUI.color = Color.white;
+            }
+        }
+
+        private void ShadowLabel(Rect r, string text, Color color)
+        {
+            GUI.color = new Color(0f, 0f, 0f, 0.55f);
+            GUI.Label(new Rect(r.x + 1, r.y + 2, r.width, r.height), text, plantLabelStyle);
+            GUI.color = color;
+            GUI.Label(r, text, plantLabelStyle);
+            GUI.color = Color.white;
+        }
+
+        private bool RuleCardOpen => showRuleIntro || (outOfMovesShown && board != null && board.OutOfMoves && !solved);
 
         private void AnimateMove(Move move, float baseDelay, bool byPlayer = false)
         {
@@ -381,6 +543,7 @@ namespace IsikKavanozlari.Game
                             {
                                 sound.Lid();
                                 Haptic();
+                                RefreshRules(true); // kapanan kavanozun ışığı buzları eritir, kilitleri açar
                                 // Kapak oturduğu an parıltı patlaması
                                 fx.Burst(jv.transform.position + Vector3.up * (jv.Height + 0.1f), tint);
                             } : (System.Action)null);
@@ -408,6 +571,7 @@ namespace IsikKavanozlari.Game
             // Ters yönde aynı animasyon
             AnimateMove(new Move { From = m.To, To = m.From, Count = m.Count, Color = m.Color }, 0f);
             RefreshCompletion(m.To);
+            RefreshRules(false);
         }
 
         private void AddJar()
@@ -512,7 +676,15 @@ namespace IsikKavanozlari.Game
             float chipW = Mathf.Min(w * 0.3f, bh * 3.2f), chipW2 = Mathf.Min(w * 0.26f, bh * 2.8f);
             float left = Mathf.Min(w * 0.04f, bh * 0.5f);
             if (garden == null) GUI.Label(new Rect(left, top, chipW, chipH), "Bölüm " + level, chipStyle);
-            if (garden == null) GUI.Label(new Rect(left + chipW + bh * 0.2f, top, chipW2, chipH), "Işık " + PlayerPrefs.GetInt(LightKey, 0), chipStyle);
+            if (garden == null && board != null && board.MoveLimit > 0)
+            {
+                // Meydan okuma: kalan hamle (azalınca turuncuya döner)
+                int movesLeft = Mathf.Max(0, board.MovesLeft);
+                GUI.color = movesLeft <= 3 ? new Color(1f, 0.75f, 0.6f) : Color.white;
+                GUI.Label(new Rect(left + chipW + bh * 0.2f, top, chipW2, chipH), "Hamle " + movesLeft, chipStyle);
+                GUI.color = Color.white;
+            }
+            else if (garden == null) GUI.Label(new Rect(left + chipW + bh * 0.2f, top, chipW2, chipH), "Işık " + PlayerPrefs.GetInt(LightKey, 0), chipStyle);
 
             settingsRect = new Rect(w - left - bh, top - (bh - chipH) * 0.5f, bh, bh);
             if (garden != null)
@@ -539,7 +711,7 @@ namespace IsikKavanozlari.Game
             jarRect = new Rect(barX + bw + gapX, by, bw, bh);
             restartRect = new Rect(barX + (bw + gapX) * 2f, by, bw, bh);
 
-            if (!solved)
+            if (!solved && !RuleCardOpen)
             {
                 GUI.enabled = board != null && board.CanUndo;
                 if (IconButton(undoRect, iconUndo, "Geri al", buttonStyle)) Undo();
@@ -554,13 +726,16 @@ namespace IsikKavanozlari.Game
             if (showNext && IconButton(nextRect, iconPlayWhite, "Sonraki bölüm", bigButtonStyle)) NextLevel();
             gardenNextRect = new Rect((w - nw) * 0.5f, nextRect.yMax + bh * 0.35f, nw, bh);
             if (showNext && GardenData.HasUnseen && IconButton(gardenNextRect, iconFlower, "Bahçeme bak", buttonStyle, 0.5f)) OpenGarden();
+
+            DrawRuleLabels(bh);
+            if (RuleCardOpen) DrawRuleCards(w, h, bh);
         }
 
         // ---------------------------------------------------------------- yaz bahçesi
 
         private GardenView garden;
         private Rect gardenRect, gardenNextRect, gardenBackRect;
-        private GUIStyle badgeStyle, plantLabelStyle;
+        private GUIStyle badgeStyle, plantLabelStyle, wrapStyle, ruleChipStyle;
 
         private void OpenGarden()
         {
@@ -744,7 +919,7 @@ namespace IsikKavanozlari.Game
         private bool OverGuiButton(Vector3 screen)
         {
             var p = new Vector2(screen.x, Screen.height - screen.y); // GUI y ekseni ters
-            if (settingsRect.Contains(p) || gardenRect.Contains(p) || (paused && panelRect.Contains(p))) return true;
+            if (settingsRect.Contains(p) || gardenRect.Contains(p) || ((paused || RuleCardOpen) && panelRect.Contains(p))) return true;
             return undoRect.Contains(p) || jarRect.Contains(p) || restartRect.Contains(p) || (showNext && nextRect.Contains(p));
         }
 
@@ -782,6 +957,8 @@ namespace IsikKavanozlari.Game
             badgeStyle = new GUIStyle { normal = { background = UiSkin.Surface(new Color(0.95f, 0.3f, 0.3f), new Color(0.85f, 0.2f, 0.2f), Color.white, false, 12) }, border = new RectOffset(13, 13, 13, 13) };
             plantLabelStyle = new GUIStyle(labelStyle) { fontSize = Mathf.RoundToInt(fs * 0.72f), alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, clipping = TextClipping.Overflow };
             plantLabelStyle.normal.textColor = Color.white;
+            wrapStyle = new GUIStyle(labelStyle) { wordWrap = true, alignment = TextAnchor.UpperCenter, fontSize = Mathf.RoundToInt(fs * 0.9f) };
+            wrapStyle.normal.textColor = UiSkin.TextDark;
             popupStyle = new GUIStyle(labelStyle) { fontSize = Mathf.RoundToInt(fs * 1.35f), alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
             popupStyle.normal.textColor = Color.white;
 

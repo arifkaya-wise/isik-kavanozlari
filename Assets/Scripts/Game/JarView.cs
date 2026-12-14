@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using UnityEngine;
 
 namespace IsikKavanozlari.Game
@@ -170,6 +170,51 @@ namespace IsikKavanozlari.Game
                 var c = lid.color; c.a = Mathf.Lerp(a0, 0f, e); lid.color = c;
                 yield return null;
             }
+        }
+
+        // ---------------------------------------------------------------- kilit
+
+        private SpriteRenderer padlock;
+        private float unlockT = -1f;
+        public bool Locked { get; private set; }
+
+        /// <summary>Kilitli kavanozun önünde asma kilit durur; açılınca kilit sıçrayıp kaybolur.</summary>
+        public void SetLocked(bool locked, bool animate = true)
+        {
+            if (locked == Locked && (locked == (padlock != null && unlockT < 0f))) return;
+            Locked = locked;
+            if (locked)
+            {
+                if (padlock == null) padlock = AddSprite("Kilit", RuleArt.Padlock, Color.white, 21);
+                unlockT = -1f;
+                padlock.color = Color.white;
+                padlock.transform.localPosition = LockSpot;
+                padlock.transform.localRotation = Quaternion.identity;
+                padlock.transform.localScale = Vector3.one * 0.85f;
+                body.color = new Color(0.82f, 0.84f, 0.9f);
+                return;
+            }
+            body.color = Color.white;
+            if (padlock == null) return;
+            if (animate) unlockT = 0f;
+            else { Destroy(padlock.gameObject); padlock = null; }
+        }
+
+        /// <summary>Kilidin dünya konumu (kalan sayıyı yazmak için).</summary>
+        public Vector3 LockWorld => transform.position + LockSpot;
+
+        private Vector3 LockSpot => new Vector3(0, Height * 0.5f, 0);
+
+        private void LateUpdate()
+        {
+            if (padlock == null || unlockT < 0f) return;
+            unlockT += Time.deltaTime / 0.6f;
+            float t = Mathf.Clamp01(unlockT);
+            padlock.transform.localPosition = LockSpot + new Vector3(0, Mathf.Sin(t * Mathf.PI) * 0.5f + t * 0.3f, 0);
+            padlock.transform.localRotation = Quaternion.Euler(0, 0, t * 35f);
+            padlock.transform.localScale = Vector3.one * 0.85f * (1f + 0.4f * t);
+            padlock.color = new Color(1f, 1f, 1f, 1f - t * t);
+            if (unlockT >= 1f) { Destroy(padlock.gameObject); padlock = null; unlockT = -1f; }
         }
 
         /// <summary>Geçersiz hamlede kırmızı uyarı yerine nazik bir "hayır" sallanması.</summary>

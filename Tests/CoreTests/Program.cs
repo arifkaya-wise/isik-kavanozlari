@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using IsikKavanozlari.Core;
@@ -49,6 +49,75 @@ internal static class Program
         Check(Solver.IsSolvable(B(new[] { 0, 1, 0, 1 }, new[] { 1, 0, 1, 0 }, new int[0], new int[0])), "basit tablo çözülebilir");
         Check(!Solver.IsSolvable(B(new[] { 0, 1, 0, 1 }, new[] { 1, 0, 1, 0 })), "boş kavanozsuz kilitli tablo çözülemez");
 
+        // Buzlu meyve: kavanoz tamamlanana kadar yerinden oynamaz
+        var iceB = new Board(4, new List<Jar>
+        {
+            new Jar(4, new[] { 1, 0 }, new[] { 0, 1 }),
+            new Jar(4, new[] { 0, 0, 0 }),
+            new Jar(4, new[] { 1, 1, 1 }),
+            new Jar(4),
+        });
+        Check(iceB.IsFrozen(0, 1) && !iceB.CanMove(0, 1) && iceB.MovableRun(0) == 0, "buzlu meyve oynamaz");
+        Check(iceB.TryMove(2, 3, out _) && iceB.TryMove(3, 2, out _), "başka hamleler yapılabilir");
+        var iceC = new Board(4, new List<Jar>
+        {
+            new Jar(4, new[] { 1, 0 }, new[] { 0, 1 }),
+            new Jar(4, new[] { 0, 0, 0 }),
+            new Jar(4, new[] { 2, 2, 2, 2 }),
+            new Jar(4, new[] { 1, 1, 1 }),
+        });
+        Check(!iceC.IsFrozen(0, 1) && iceC.CanMove(0, 1), "bir kavanoz tamamlanınca buz erir");
+        Check(iceC.TryMove(0, 1, out var im) && iceC.Undo(out _) && iceC.Jars[0].IceAt(1) == 1, "geri almada buz eşiği korunur");
+
+        // Kilitli kavanoz
+        var lockB = new Board(4, new List<Jar>
+        {
+            new Jar(4, new[] { 0, 1 }, null, 1),
+            new Jar(4, new[] { 1, 1, 1 }),
+            new Jar(4, new[] { 0, 0, 0 }),
+            new Jar(4),
+        });
+        Check(lockB.IsLocked(0) && !lockB.CanMove(0, 3) && !lockB.CanMove(1, 0), "kilitli kavanoz hamleye katılmaz");
+        Check(Solver.IsSolvable(lockB) == false, "kilit açılamıyorsa çözülemez");
+        var lockC = new Board(4, new List<Jar>
+        {
+            new Jar(4, new[] { 0, 1 }, null, 1),
+            new Jar(4, new[] { 1, 1, 1 }),
+            new Jar(4, new[] { 2, 2, 2 }),
+            new Jar(4, new[] { 0, 0, 0, 2 }),
+            new Jar(4),
+        });
+        Check(Solver.IsSolvable(lockC), "kilit başka kavanoz tamamlanınca açılır ve çözülür");
+
+        // Küçük kavanoz
+        var small = new Board(4, new List<Jar> { new Jar(4, new[] { 0, 0, 0, 0 }), new Jar(1, new[] { 1 }, null, 0, true), new Jar(4, new[] { 1, 1, 1 }) });
+        Check(!small.Jars[1].IsComplete && !small.IsSolved, "küçük kavanoz tamamlanmış sayılmaz, boş olmalı");
+        Check(small.TryMove(1, 2, out _) && small.IsSolved, "küçük kavanozdaki meyve çıkınca çözülür");
+        Check(!new Board(4, new List<Jar> { new Jar(1, new[] { 1 }, null, 0, true), new Jar(4, new[] { 2 }) }).CanMove(1, 0), "küçük kavanoz tek meyve alır");
+
+        // Hamle sınırı
+        var lim = B(new[] { 0, 1, 0, 1 }, new[] { 1, 0, 1, 0 }, new int[0], new int[0]);
+        lim.MoveLimit = 1;
+        Check(lim.TryMove(0, 2, out _) && !lim.CanMove(1, 3) && lim.OutOfMoves, "hamle sınırı dolunca hamle yok");
+        Check(lim.Undo(out _) && lim.MovesLeft == 1, "geri alma hamleyi iade eder");
+        Check(Solver.SolutionLength(B(new[] { 0, 1, 0, 1 }, new[] { 1, 0, 1, 0 }, new int[0], new int[0])) > 0, "kısa çözüm bulunur");
+
+        // Karıştır
+        var sh = LevelGenerator.Generate(25);
+        var before = sh.Key();
+        Check(sh.Shuffle(new Random(3)) && Solver.IsSolvable(sh), "karıştırma çözülebilir tablo verir");
+        Check(sh.Key() != before && !sh.CanUndo, "karıştırma tabloyu değiştirir, geçmişi temizler");
+
+        // Günlük bulmaca
+        Check(LevelGenerator.GenerateDaily(20261214).Key() == LevelGenerator.GenerateDaily(20261214).Key(), "günlük bulmaca gün içinde aynı");
+        Check(LevelGenerator.GenerateDaily(20261214).Key() != LevelGenerator.GenerateDaily(20261215).Key(), "günlük bulmaca her gün farklı");
+        for (int d = 20261201; d <= 20261231; d++) Check(Solver.IsSolvable(LevelGenerator.GenerateDaily(d)), $"günlük {d} çözülebilir");
+
+        // Kurallar ara ara gelir
+        var seen = new HashSet<LevelRule>();
+        for (int level = 1; level <= 40; level++) seen.Add(LevelGenerator.RuleFor(level));
+        Check(seen.Count == 5, "ilk 40 bölümde bütün özel kurallar görülür");
+
         // Üretici: ilk 150 bölüm üretilebilir, tekrar üretilebilir ve çözülebilir
         var sw = Stopwatch.StartNew();
         long worstMs = 0;
@@ -58,7 +127,8 @@ internal static class Program
             var g = LevelGenerator.Generate(level);
             worstMs = Math.Max(worstMs, sw.ElapsedMilliseconds - t0);
             var spec = LevelGenerator.SpecFor(level);
-            Check(g.Jars.Count == spec.Colors + spec.EmptyJars, $"bölüm {level} kavanoz sayısı");
+            Check(g.Jars.Count == spec.Colors + spec.EmptyJars + spec.SmallJars, $"bölüm {level} kavanoz sayısı");
+            Check(!spec.Challenge || g.MoveLimit > 0, $"bölüm {level} meydan okumada hamle sınırı var");
             Check(!g.IsSolved, $"bölüm {level} başta çözülmüş değil");
             Check(Solver.IsSolvable(g), $"bölüm {level} çözülebilir");
             Check(LevelGenerator.Generate(level).Key() == g.Key(), $"bölüm {level} her seferinde aynı");

@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using UnityEngine;
 
 namespace IsikKavanozlari.Game
@@ -72,6 +72,8 @@ namespace IsikKavanozlari.Game
                 if (squashT >= 0.6f) transform.localScale = Vector3.one;
             }
 
+            AnimateMelt();
+
             // Hale yavaşça "nefes alır"
             float pulse = 0.22f + 0.08f * Mathf.Sin(t * 2.1f + phase);
             var gc = glow.color; gc.a = pulse * alpha; glow.color = gc;
@@ -79,6 +81,44 @@ namespace IsikKavanozlari.Game
         }
 
         private float squashT = 1f, squashAmp;
+        private SpriteRenderer iceCube;
+        public bool Frozen { get; private set; }
+
+        /// <summary>Buzlu meyve: üstünde buz küpü durur. Eriyince küp büyüyüp saydamlaşarak kaybolur.</summary>
+        public void SetFrozen(bool frozen, bool animate = true)
+        {
+            if (frozen == Frozen && (frozen == (iceCube != null))) return;
+            Frozen = frozen;
+            if (frozen)
+            {
+                if (iceCube == null)
+                {
+                    iceCube = Child("Buz", RuleArt.Ice, Color.white, core.transform.localScale.x * 1.12f, 2);
+                }
+                iceCube.color = Color.white;
+                iceCube.transform.localScale = core.transform.localScale * 1.12f;
+                return;
+            }
+            if (iceCube == null) return;
+            if (melting != null) Destroy(melting.gameObject);
+            if (animate) { melting = iceCube; meltT = 0f; meltScale = iceCube.transform.localScale; }
+            else Destroy(iceCube.gameObject);
+            iceCube = null;
+        }
+
+        // Eriyen küp Update içinde canlandırılır (uçuş başlasa da yarım kalmaz)
+        private SpriteRenderer melting;
+        private float meltT;
+        private Vector3 meltScale;
+
+        private void AnimateMelt()
+        {
+            if (melting == null) return;
+            meltT += Time.deltaTime / 0.45f;
+            melting.transform.localScale = meltScale * (1f + 0.35f * meltT);
+            melting.color = new Color(1f, 1f, 1f, Mathf.Clamp01(1f - meltT));
+            if (meltT >= 1f) { Destroy(melting.gameObject); melting = null; }
+        }
 
         /// <summary>Kavanoza konduğu an hafif zıplama (basılma ve yaylanma).</summary>
         public void Land(float strength = 1f)
