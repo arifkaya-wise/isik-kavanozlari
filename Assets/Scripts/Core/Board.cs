@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Text;
 
 namespace IsikKavanozlari.Core
@@ -49,6 +49,7 @@ namespace IsikKavanozlari.Core
         public IReadOnlyList<Jar> Jars => jars;
         public int MoveCount => history.Count;
         public bool CanUndo => history.Count > 0;
+        public bool LastMoveAddedJar => history.Count > 0 && history.Peek().AddedJar;
         public int MovesLeft => MoveLimit <= 0 ? int.MaxValue : MoveLimit - MovesMade;
         public bool OutOfMoves => MoveLimit > 0 && MovesMade >= MoveLimit && !IsSolved;
 

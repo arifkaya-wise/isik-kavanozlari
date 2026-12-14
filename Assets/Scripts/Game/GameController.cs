@@ -61,6 +61,7 @@ namespace IsikKavanozlari.Game
 
             level = PlayerPrefs.GetInt(LevelKey, 1);
             GardenData.MigrateFromLevel(level);
+            Helpers.Init();
             // Geliştirme denemesi: "-level N" ile belirli bir bölümden başlat (kaydı değiştirmez)
             var cmd = System.Environment.GetCommandLineArgs();
             int li = System.Array.IndexOf(cmd, "-level");
@@ -110,6 +111,7 @@ namespace IsikKavanozlari.Game
             board = LevelGenerator.Generate(lvl);
             rule = LevelGenerator.RuleFor(lvl);
             outOfMovesShown = false;
+            extraMovesUsed = false;
             var positions = Layout(board.Jars.Count, board.Capacity);
             for (int i = 0; i < board.Jars.Count; i++)
                 AddJarView(positions[i]);
@@ -394,13 +396,25 @@ namespace IsikKavanozlari.Game
             if (outOfMovesShown && board != null && board.OutOfMoves && !solved)
             {
                 float pw = Mathf.Min(w * 0.86f, bh * 9f);
-                panelRect = new Rect((w - pw) * 0.5f, h * 0.3f, pw, bh * 5.2f);
+                panelRect = new Rect((w - pw) * 0.5f, h * 0.3f, pw, extraMovesUsed ? bh * 5.2f : bh * 6.55f);
                 GUI.Box(panelRect, GUIContent.none, panelStyle);
                 float x = panelRect.x + pw * 0.08f, cw = pw * 0.84f, y = panelRect.y + bh * 0.5f;
                 GUI.Label(new Rect(x, y, cw, bh), "Hamlen bitti!", titleStyle);
                 y += bh * 1.0f;
-                GUI.Label(new Rect(x, y, cw, bh * 1.2f), "Geri alarak hamle kazanabilir ya da baştan deneyebilirsin.", wrapStyle);
+                GUI.Label(new Rect(x, y, cw, bh * 1.2f), extraMovesUsed ? "Geri alarak hamle kazanabilir ya da baştan deneyebilirsin." : "5 hamle daha alabilir, geri alabilir ya da baştan deneyebilirsin.", wrapStyle);
                 y += bh * 1.6f;
+                if (!extraMovesUsed)
+                {
+                    // İleride ödüllü reklamla verilecek; şimdilik bölüm başına bir kez ücretsiz
+                    if (IconButton(new Rect(x + cw * 0.1f, y, cw * 0.8f, bh * 1.05f), iconPlayWhite, "+5 hamle", bigButtonStyle))
+                    {
+                        extraMovesUsed = true;
+                        outOfMovesShown = false;
+                        board.AddMoves(5);
+                        sound.Note(4, 0.45f, 1.5f);
+                    }
+                    y += bh * 1.35f;
+                }
                 float half = (cw - bh * 0.3f) * 0.5f;
                 if (IconButton(new Rect(x, y, half, bh), iconUndo, "Geri al", buttonStyle)) { outOfMovesShown = false; Undo(); }
                 if (IconButton(new Rect(x + half + bh * 0.3f, y, half, bh), iconRestart, "Baştan", buttonStyle)) LoadLevel(level);
@@ -556,11 +570,14 @@ namespace IsikKavanozlari.Game
         private void Undo()
         {
             if (solved || !board.CanUndo) return;
+            bool jarUndo = board.LastMoveAddedJar;
+            if (!jarUndo && !Helpers.Use(Helper.Undo)) { OutOfHelper(Helper.Undo); return; }
             Deselect();
             combo = 0;
             board.Undo(out var m);
             if (m.AddedJar)
             {
+                Helpers.Add(Helper.Jar, 1); // eklenen kavanoz geri alınınca hakkı iade edilir
                 Destroy(jars[jars.Count - 1].gameObject);
                 jars.RemoveAt(jars.Count - 1);
                 bugs.RemoveAt(bugs.Count - 1);
@@ -577,12 +594,87 @@ namespace IsikKavanozlari.Game
         private void AddJar()
         {
             if (solved || usedExtraJar) return;
+            if (!Helpers.Use(Helper.Jar)) { OutOfHelper(Helper.Jar); return; }
             Deselect();
             usedExtraJar = true;
             board.AddEmptyJar();
             AddJarView(new Vector3(0, -20, 0));
             Relayout();
             sound.Note(4, 0.4f, 1.5f);
+        }
+
+        /// <summary>
+        /// Karıştır: buzsuz, kilitsiz meyveler kavanozlar arasında yeniden dağıtılır (doluluklar aynı kalır,
+        /// tablo çözülebilir kalır). Meyveler eski yerlerinden yeni yerlerine uçar.
+        /// </summary>
+        private void ShuffleBoard()
+        {
+            if (solved || board == null) return;
+            if (Helpers.Count(Helper.Shuffle) <= 0) { OutOfHelper(Helper.Shuffle); return; }
+            Deselect();
+            if (!board.Shuffle(new System.Random())) { ShowToast("Karıştırılacak meyve kalmadı"); return; }
+            Helpers.Use(Helper.Shuffle);
+            combo = 0;
+
+            var oldPositions = new List<Vector3>();
+            foreach (var list in bugs)
+            {
+                foreach (var bug in list) { oldPositions.Add(bug.transform.position); Destroy(bug.gameObject); }
+                list.Clear();
+            }
+            int n = 0;
+            for (int i = 0; i < board.Jars.Count; i++)
+            {
+                var items = board.Jars[i].Items;
+                for (int k = 0; k < items.Count; k++)
+                {
+                    var from = oldPositions.Count > 0 ? oldPositions[Random.Range(0, oldPositions.Count)] : jars[i].SlotPosition(k);
+                    var bug = BugView.Create(boardRoot, items[k], BugSize, from);
+                    bug.FlyTo(jars[i].SlotPosition(k), 0.55f, 0.9f, 0.02f * n++);
+                    bugs[i].Add(bug);
+                }
+            }
+            RefreshRules(false);
+            sound.Note(2, 0.4f, 1f);
+            sound.Note(5, 0.35f, 1.5f);
+            sound.Note(9, 0.3f, 2f);
+        }
+
+        private string toastText;
+        private float toastTime = -10f;
+
+        private void ShowToast(string text)
+        {
+            toastText = text;
+            toastTime = Time.unscaledTime;
+        }
+
+        private void OutOfHelper(Helper h)
+        {
+            sound.Bump();
+            ShowToast(Helpers.Names[(int)h] + " hakkın bitti. Bölüm bitirince yenisi gelir!");
+        }
+
+        private void DrawToast(float w, float h, float bh)
+        {
+            float age = Time.unscaledTime - toastTime;
+            if (age > 2.6f || string.IsNullOrEmpty(toastText)) return;
+            float a = Mathf.Clamp01(age / 0.15f) * Mathf.Clamp01((2.6f - age) / 0.4f);
+            float tw = Mathf.Min(w * 0.92f, chipStyle.CalcSize(new GUIContent(toastText)).x + bh);
+            var r = new Rect((w - tw) * 0.5f, h - bh * 2.55f - h * 0.03f, tw, bh * 0.85f);
+            GUI.color = new Color(1f, 1f, 1f, a);
+            GUI.Label(r, toastText, chipStyle);
+            GUI.color = Color.white;
+        }
+
+        /// <summary>Yardımcı düğmesinin köşesine kalan hak sayısı.</summary>
+        private void DrawCount(Rect button, int count, float bh)
+        {
+            float d = bh * 0.46f;
+            var r = new Rect(button.xMax - d * 0.75f, button.y - d * 0.3f, d, d);
+            GUI.color = count > 0 ? Color.white : new Color(1f, 1f, 1f, 0.6f);
+            GUI.Label(r, count.ToString(), count > 0 ? countStyle : countEmptyStyle);
+            GUI.color = Color.white;
         }
 
         private void Haptic()
@@ -628,6 +720,9 @@ namespace IsikKavanozlari.Game
                 delayText += 0.35f;
             }
 
+            var reward = Helpers.RewardForLevel(level);
+            popups.Add(new Popup { Text = reward, World = new Vector3(0, cam.orthographicSize * 0.35f, 0), Start = Time.time + delayText + 0.3f });
+
             int gained = completedThisLevel;
             PlayerPrefs.SetInt(LightKey, PlayerPrefs.GetInt(LightKey, 0) + gained);
             PlayerPrefs.SetInt(LevelKey, level + 1);
@@ -659,7 +754,7 @@ namespace IsikKavanozlari.Game
 
         // ---------------------------------------------------------------- basit arayüz (prototip)
 
-        private Rect undoRect, jarRect, restartRect, nextRect;
+        private Rect undoRect, jarRect, shuffleRect, restartRect, nextRect;
 
         private void OnGUI()
         {
@@ -668,8 +763,9 @@ namespace IsikKavanozlari.Game
             float w = Screen.width, h = Screen.height;
             float bh = UiUnit(), by = h - bh - h * 0.03f;
             // Yatay ekranda düğmeler yayılmasın: genişlik sınırlı, üçlü grup ortalanır
-            float bw = Mathf.Min(w * 0.28f, bh * 4.2f), gapX = Mathf.Min(w * 0.04f, bh * 0.5f);
-            float barX = (w - (bw * 3f + gapX * 2f)) * 0.5f;
+            float gapX = Mathf.Min(w * 0.025f, bh * 0.35f);
+            float bw = Mathf.Min((w * 0.94f - gapX * 3f) / 4f, bh * 3.6f);
+            float barX = (w - (bw * 4f + gapX * 3f)) * 0.5f;
 
             // Üst: yarı saydam etiketler ve yuvarlak duraklat düğmesi
             float chipH = bh * 0.85f, top = h * 0.03f;
@@ -709,17 +805,23 @@ namespace IsikKavanozlari.Game
 
             undoRect = new Rect(barX, by, bw, bh);
             jarRect = new Rect(barX + bw + gapX, by, bw, bh);
-            restartRect = new Rect(barX + (bw + gapX) * 2f, by, bw, bh);
+            shuffleRect = new Rect(barX + (bw + gapX) * 2f, by, bw, bh);
+            restartRect = new Rect(barX + (bw + gapX) * 3f, by, bw, bh);
 
             if (!solved && !RuleCardOpen)
             {
                 GUI.enabled = board != null && board.CanUndo;
-                if (IconButton(undoRect, iconUndo, "Geri al", buttonStyle)) Undo();
+                if (IconButton(undoRect, iconUndo, "Geri al", smallButtonStyle)) Undo();
+                DrawCount(undoRect, Helpers.Count(Helper.Undo), bh);
                 GUI.enabled = !usedExtraJar;
-                if (IconButton(jarRect, iconPlus, "Kavanoz", buttonStyle)) AddJar();
+                if (IconButton(jarRect, iconPlus, "Kavanoz", smallButtonStyle)) AddJar();
+                DrawCount(jarRect, Helpers.Count(Helper.Jar), bh);
                 GUI.enabled = true;
-                if (IconButton(restartRect, iconRestart, "Baştan", buttonStyle)) LoadLevel(level);
+                if (IconButton(shuffleRect, iconShuffle, "Karıştır", smallButtonStyle)) ShuffleBoard();
+                DrawCount(shuffleRect, Helpers.Count(Helper.Shuffle), bh);
+                if (IconButton(restartRect, iconRestart, "Baştan", smallButtonStyle)) LoadLevel(level);
             }
+            DrawToast(w, h, bh);
 
             float nw = Mathf.Min(w * 0.6f, bh * 6f);
             nextRect = new Rect((w - nw) * 0.5f, h * 0.44f, nw, bh * 1.3f);
@@ -735,7 +837,9 @@ namespace IsikKavanozlari.Game
 
         private GardenView garden;
         private Rect gardenRect, gardenNextRect, gardenBackRect;
-        private GUIStyle badgeStyle, plantLabelStyle, wrapStyle, ruleChipStyle;
+        private GUIStyle badgeStyle, plantLabelStyle, wrapStyle, ruleChipStyle, smallButtonStyle, countStyle, countEmptyStyle;
+        private Texture2D iconShuffle;
+        private bool extraMovesUsed;
 
         private void OpenGarden()
         {
@@ -920,7 +1024,7 @@ namespace IsikKavanozlari.Game
         {
             var p = new Vector2(screen.x, Screen.height - screen.y); // GUI y ekseni ters
             if (settingsRect.Contains(p) || gardenRect.Contains(p) || ((paused || RuleCardOpen) && panelRect.Contains(p))) return true;
-            return undoRect.Contains(p) || jarRect.Contains(p) || restartRect.Contains(p) || (showNext && nextRect.Contains(p));
+            return undoRect.Contains(p) || jarRect.Contains(p) || shuffleRect.Contains(p) || restartRect.Contains(p) || (showNext && nextRect.Contains(p));
         }
 
         private void EnsureStyles()
@@ -961,6 +1065,13 @@ namespace IsikKavanozlari.Game
             wrapStyle.normal.textColor = UiSkin.TextDark;
             popupStyle = new GUIStyle(labelStyle) { fontSize = Mathf.RoundToInt(fs * 1.35f), alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
             popupStyle.normal.textColor = Color.white;
+            smallButtonStyle = MakeButtonStyle(Mathf.RoundToInt(fs * 0.74f), UiSkin.TextDark,
+                new Color(1f, 1f, 0.97f), new Color(0.93f, 0.96f, 0.88f), new Color(0.55f, 0.70f, 0.48f));
+            countStyle = new GUIStyle(badgeStyle) { fontSize = Mathf.RoundToInt(fs * 0.62f), fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            countStyle.normal.background = UiSkin.Surface(new Color(1f, 0.66f, 0.30f), new Color(0.96f, 0.47f, 0.20f), Color.white, false, 12);
+            countStyle.normal.textColor = Color.white;
+            countEmptyStyle = new GUIStyle(countStyle);
+            countEmptyStyle.normal.background = UiSkin.Surface(new Color(0.75f, 0.75f, 0.72f), new Color(0.6f, 0.6f, 0.58f), Color.white, false, 12);
 
             panelStyle = new GUIStyle { border = UiSkin.Border };
             panelStyle.normal.background = UiSkin.Surface(new Color(1f, 1f, 0.98f), new Color(0.96f, 0.98f, 0.93f), new Color(0.75f, 0.85f, 0.70f));
@@ -971,6 +1082,7 @@ namespace IsikKavanozlari.Game
             iconUndo = UiSkin.MakeIcon(UiSkin.Icon.Undo, dark);
             iconPlus = UiSkin.MakeIcon(UiSkin.Icon.Plus, dark);
             iconRestart = UiSkin.MakeIcon(UiSkin.Icon.Restart, dark);
+            iconShuffle = UiSkin.MakeIcon(UiSkin.Icon.Shuffle, dark);
             iconPlayWhite = UiSkin.MakeIcon(UiSkin.Icon.Play, Color.white);
             iconExit = UiSkin.MakeIcon(UiSkin.Icon.Exit, UiSkin.TextDanger);
             iconMusic = UiSkin.MakeIcon(UiSkin.Icon.Music, dark);

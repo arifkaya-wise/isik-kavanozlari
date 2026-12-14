@@ -101,7 +101,7 @@ namespace IsikKavanozlari.Game
 
         // ------------------------------------------------------------------ ikonlar
 
-        public enum Icon { Pause, Undo, Plus, Restart, Play, Exit, Music, Speaker, Flower }
+        public enum Icon { Pause, Undo, Plus, Restart, Play, Exit, Music, Speaker, Flower, Shuffle, Gift, Calendar }
 
         /// <summary>64x64 ikon, verilen renkte.</summary>
         public static Texture2D MakeIcon(Icon icon, Color color)
@@ -173,6 +173,33 @@ namespace IsikKavanozlari.Game
                     d = Mathf.Min(d, Ellipse(u - 0.08f, v + 0.16f, 0.07f, 0.035f));
                     return d;
                 }
+                case Icon.Shuffle:
+                {
+                    // Çapraz iki ok: karıştır
+                    float l1 = Segment(u, v, -0.25f, -0.17f, 0.16f, 0.17f, 0.045f);
+                    float l2 = Segment(u, v, -0.25f, 0.17f, 0.16f, -0.17f, 0.045f);
+                    float h1 = ArrowHead(u, v, 0.2f, 0.17f, 0f);
+                    float h2 = ArrowHead(u, v, 0.2f, -0.17f, 0f);
+                    return Mathf.Min(Mathf.Min(l1, l2), Mathf.Min(h1, h2));
+                }
+                case Icon.Gift:
+                {
+                    float box = Box(u, v + 0.08f, 0.21f, 0.15f, 0.02f);
+                    float lid = Box(u, v - 0.1f, 0.25f, 0.05f, 0.02f);
+                    float d = Mathf.Min(box, lid);
+                    d = Mathf.Max(d, -Box(u, v, 0.035f, 0.3f, 0f));          // kurdele boşluğu
+                    d = Mathf.Max(d, -Box(u, v - 0.035f, 0.3f, 0.012f, 0f));
+                    float bow = Mathf.Min(Ellipse(u - 0.08f, v - 0.2f, 0.08f, 0.05f), Ellipse(u + 0.08f, v - 0.2f, 0.08f, 0.05f));
+                    bow = Mathf.Max(bow, -Mathf.Min(Ellipse(u - 0.08f, v - 0.2f, 0.035f, 0.018f), Ellipse(u + 0.08f, v - 0.2f, 0.035f, 0.018f)));
+                    return Mathf.Min(d, bow);
+                }
+                case Icon.Calendar:
+                {
+                    float frame = Mathf.Max(Box(u, v + 0.03f, 0.25f, 0.23f, 0.04f), -Box(u, v + 0.07f, 0.19f, 0.14f, 0.01f));
+                    float ring1 = Box(u - 0.11f, v - 0.22f, 0.03f, 0.06f, 0.02f), ring2 = Box(u + 0.11f, v - 0.22f, 0.03f, 0.06f, 0.02f);
+                    float star = Box(u, v + 0.07f, 0.06f, 0.06f, 0.02f);
+                    return Mathf.Min(Mathf.Min(frame, star), Mathf.Min(ring1, ring2));
+                }
                 default: // Speaker
                 {
                     float body = Box(u + 0.17f, v, 0.07f, 0.09f, 0.01f);
@@ -197,6 +224,14 @@ namespace IsikKavanozlari.Game
         {
             float qx = Mathf.Abs(u) - (hw - r), qy = Mathf.Abs(v) - (hh - r);
             return new Vector2(Mathf.Max(qx, 0), Mathf.Max(qy, 0)).magnitude + Mathf.Min(Mathf.Max(qx, qy), 0) - r;
+        }
+
+        private static float Segment(float u, float v, float ax, float ay, float bx, float by, float r)
+        {
+            float px = u - ax, py = v - ay, dx = bx - ax, dy = by - ay;
+            float t = Mathf.Clamp01((px * dx + py * dy) / (dx * dx + dy * dy));
+            float qx = px - dx * t, qy = py - dy * t;
+            return Mathf.Sqrt(qx * qx + qy * qy) - r;
         }
 
         private static float Ellipse(float u, float v, float rx, float ry) =>
