@@ -15,8 +15,11 @@ namespace IsikKavanozlari.Game
         private static readonly float[] Pentatonic =
             { 261.63f, 293.66f, 329.63f, 392.00f, 440.00f, 523.25f, 587.33f, 659.25f, 783.99f, 880.00f };
 
-        private AudioClip[] notes;
-        private AudioClip lidClick, softBump, ambience;
+        // Mevsime göre meyve ve kapak sesleri: [mevsim][meyve]. Bir mevsimin sesleri ilk
+        // gerektiğinde üretilir; mevsim değişince yenileri kendiliğinden kullanılır.
+        private readonly AudioClip[][] notes = new AudioClip[3][];
+        private readonly AudioClip[] lidClicks = new AudioClip[3];
+        private AudioClip softBump, ambience;
         private AudioSource[] pool;
         private int next;
 
@@ -31,10 +34,9 @@ namespace IsikKavanozlari.Game
 
         private void Build()
         {
-            notes = new AudioClip[Pentatonic.Length];
-            for (int i = 0; i < notes.Length; i++)
-                notes[i] = FruitSound(i, Pentatonic[i]);
-            lidClick = LidClose();
+            int season = (int)Seasons.Current;
+            notes[season] = BuildNotes(season);
+            lidClicks[season] = LidClose(season);
             softBump = GlassNote("tumsek", 130.81f, 0.35f, 0.35f);
             levelDone = Fanfare();
             levelOpen = Opening();
@@ -109,10 +111,35 @@ namespace IsikKavanozlari.Game
             }
         }
 
-        public void Note(int color, float volume = 0.6f, float pitch = 1f) =>
-            Play(notes[color % notes.Length], volume, pitch);
+        public void Note(int color, float volume = 0.6f, float pitch = 1f)
+        {
+            var set = SeasonNotes();
+            Play(set[color % set.Length], volume, pitch);
+        }
 
-        public void Lid() => Play(lidClick, 0.85f, Random.Range(0.97f, 1.03f));
+        public void Lid()
+        {
+            int s = (int)Seasons.Current;
+            if (lidClicks[s] == null) lidClicks[s] = LidClose(s);
+            Play(lidClicks[s], 0.85f, Random.Range(0.97f, 1.03f));
+        }
+
+        private AudioClip[] SeasonNotes()
+        {
+            int s = (int)Seasons.Current;
+            if (notes[s] == null) notes[s] = BuildNotes(s);
+            return notes[s];
+        }
+
+        private static AudioClip[] BuildNotes(int season)
+        {
+            var set = new AudioClip[Pentatonic.Length];
+            for (int i = 0; i < set.Length; i++)
+                set[i] = season == (int)Season.Autumn ? AutumnFruitSound(i, Pentatonic[i])
+                       : season == (int)Season.Winter ? WinterFruitSound(i, Pentatonic[i])
+                       : FruitSound(i, Pentatonic[i]);
+            return set;
+        }
 
         /// <summary>Kapak sesinin içindeki vida "tık"larının zamanları (saniye). JarView animasyonu bunlara uyar.</summary>
         public static readonly float[] LidTicks = { 0.10f, 0.17f, 0.24f };
@@ -197,6 +224,250 @@ namespace IsikKavanozlari.Game
             return Make("meyve" + fruit, data);
         }
 
+        /// <summary>
+        /// Sonbahar sesleri: daha sıcak, ahşabımsı ve bir oktav daha tok. Kavanoz camı yerine
+        /// tahta raf üstünde duran bir kavanozun yumuşak tınısı ve hafif bir yaprak hışırtısı eşlik eder.
+        /// Notalar yine aynı pentatonik dizide kalır, müzikle uyumludur.
+        /// 0 elma, 1 balkabağı, 2 incir, 3 taze ceviz, 4 ayva, 5 kızılcık, 6 zeytin, 7 hurma, 8 böğürtlen, 9 yeşil üzüm
+        /// </summary>
+        private static AudioClip AutumnFruitSound(int fruit, float f)
+        {
+            int n = (int)(Rate * 0.8f);
+            var data = new float[n];
+            var rng = new System.Random(300 + fruit);
+            float lp = 0f, lp2 = 0f, phase = 0f, prev = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)Rate;
+                float noise = (float)(rng.NextDouble() * 2 - 1);
+                float hp = noise - prev; prev = noise;
+                float s;
+                switch (fruit)
+                {
+                    case 0: // elma: gevrek "kıtır" ısırık ve tok bir tahta tınısı
+                        lp += (hp - lp) * 0.5f;
+                        s = lp * 0.9f * Env(t, 0.001f, 55f) + Sine(f, t) * Env(t, 0.002f, 11f)
+                            + 0.4f * Sine(f * 3.93f, t) * Env(t, 0.002f, 30f);
+                        break;
+                    case 1: // balkabağı: içi boş, kalın "dum"
+                    {
+                        float pf = f * 0.5f * (1.15f - 0.15f * Mathf.Clamp01(t / 0.05f));
+                        phase += 2 * Mathf.PI * pf / Rate;
+                        s = Mathf.Sin(phase) * Env(t, 0.003f, 7f) + 0.5f * Sine(f * 0.5f * 2.02f, t) * Env(t, 0.003f, 10f)
+                            + 0.25f * Sine(f * 0.5f * 3.1f, t) * Env(t, 0.003f, 18f);
+                        break;
+                    }
+                    case 2: // incir: yumuşak, ezik "plof"
+                    {
+                        float pf = f * (1.3f - 0.5f * Mathf.Clamp01(t / 0.09f));
+                        phase += 2 * Mathf.PI * pf / Rate;
+                        lp += (noise - lp) * 0.05f;
+                        s = Mathf.Sin(phase) * Env(t, 0.008f, 8f) + lp * 1.2f * Env(t, 0.004f, 30f);
+                        break;
+                    }
+                    case 3: // taze ceviz: tahtaya iki küçük "tak-tak"
+                        s = Wood(f, t, 30f) + 0.8f * Wood(f * 1.122f, t - 0.09f, 30f);
+                        break;
+                    case 4: // ayva: sıcak, kadife marimba
+                        lp += (noise - lp) * 0.2f;
+                        s = (Sine(f, t) + 0.45f * Sine(f * 2f, t)) * Env(t, 0.006f, 5.5f) + lp * 0.2f * Env(t, 0.003f, 25f);
+                        break;
+                    case 5: // kızılcık: üç minik, kuru "pıt"
+                        s = Wood(f * 2f, t, 40f) + 0.8f * Wood(f * 2.24f, t - 0.06f, 40f) + 0.65f * Wood(f * 2.52f, t - 0.12f, 40f);
+                        break;
+                    case 6: // zeytin: yuvarlak, kaygan iki "tıp"
+                        s = Pluck(f, t, 14f) + 0.7f * Pluck(f * 0.75f, t - 0.08f, 16f);
+                        break;
+                    case 7: // hurma: jöle gibi titreyen yumuşak "blup"
+                        s = (Sine(f, t) + 0.3f * Sine(f * 0.5f, t)) * Env(t, 0.02f, 5f)
+                            * (1f - 0.35f * Mathf.Sin(2 * Mathf.PI * 9f * t) * Mathf.Exp(-t * 6f));
+                        break;
+                    case 8: // böğürtlen: taneciklerden çok küçük damlacık yağmuru
+                        s = 0f;
+                        for (int k = 0; k < 5; k++) s += (1f - k * 0.13f) * Pluck(f * (1f + k * 0.25f), t - k * 0.035f, 26f);
+                        s *= 0.6f;
+                        break;
+                    default: // yeşil üzüm: aşağı inen üç tatlı damla
+                        s = Pluck(f * 2f, t, 18f) + 0.8f * Pluck(f * 1.5f, t - 0.06f, 18f) + 0.65f * Pluck(f, t - 0.12f, 16f);
+                        break;
+                }
+                // Tahta raftaki kavanoz: tok gövde tınısı ve hafif yaprak hışırtısı
+                lp2 += (hp - lp2) * 0.3f;
+                s += 0.16f * Sine(f * 2f, t) * Env(t, 0.004f, 9f) + 0.10f * Sine(f * 0.5f, t) * Env(t, 0.004f, 12f)
+                     + lp2 * 0.10f * Env(t, 0.02f, 14f);
+                data[i] = s * 0.38f;
+            }
+            Fade(data);
+            return Make("sonbahar_meyve" + fruit, data);
+        }
+
+        /// <summary>
+        /// Kış sesleri: buz gibi berrak, çan ve müzik kutusu tınıları, bir oktav daha tiz ve uzun
+        /// kuyruklu. Kavanoz soğuk bir camdır; her konuşta ince bir buz ışıltısı duyulur.
+        /// 0 nar, 1 mandalina, 2 kan portakalı, 3 avokado, 4 muz, 5 kuşburnu, 6 misket limonu, 7 greyfurt, 8 yaban mersini, 9 bergamot
+        /// </summary>
+        private static AudioClip WinterFruitSound(int fruit, float f)
+        {
+            int n = (int)(Rate * 1.1f);
+            var data = new float[n];
+            var rng = new System.Random(500 + fruit);
+            float phase = 0f, prev = 0f, hpLp = 0f;
+            // Nar taneleri için rastgele zamanlı minik buz tıkları
+            var seeds = new float[7];
+            for (int k = 0; k < seeds.Length; k++) seeds[k] = 0.02f + (float)rng.NextDouble() * 0.22f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)Rate;
+                float noise = (float)(rng.NextDouble() * 2 - 1);
+                float hp = noise - prev; prev = noise;
+                float s;
+                switch (fruit)
+                {
+                    case 0: // nar: çan üstüne saçılan taneler gibi minik tıklar
+                        s = Celesta(f * 2f, t, 4f);
+                        for (int k = 0; k < seeds.Length; k++)
+                            s += 0.35f * Sine(f * (6f + k * 0.5f), t - seeds[k]) * Env(t - seeds[k], 0.0005f, 90f);
+                        break;
+                    case 1: // mandalina: yumuşak, yuvarlak çan "bong"
+                        s = Celesta(f, t, 3.5f) + 0.3f * Sine(f * 0.5f, t) * Env(t, 0.004f, 6f);
+                        break;
+                    case 2: // kan portakalı: yavaşça dalgalanan cam çanı
+                        s = Celesta(f * 2f, t, 3f) * (1f + 0.25f * Mathf.Sin(2 * Mathf.PI * 4.5f * t));
+                        break;
+                    case 3: // avokado: derin, yumuşak çan "dumm"
+                        s = (Sine(f * 0.5f, t) + 0.4f * Sine(f * 1.5f, t) * Mathf.Exp(-t * 5f)) * Env(t, 0.004f, 4f);
+                        break;
+                    case 4: // muz: yukarı kayan neşeli "boing"
+                    {
+                        float pf = f * (0.8f + 0.45f * Mathf.Clamp01(t / 0.12f));
+                        phase += 2 * Mathf.PI * pf / Rate;
+                        s = (Mathf.Sin(phase) + 0.3f * Mathf.Sin(phase * 2f)) * Env(t, 0.004f, 6f);
+                        break;
+                    }
+                    case 5: // kuşburnu: iki küçük buz "çın-çın"
+                        s = Celesta(f * 4f, t, 9f) + 0.8f * Celesta(f * 4f * 1.189f, t - 0.08f, 9f);
+                        break;
+                    case 6: // misket limonu: parlak, titreşimli "zinng"
+                        s = (Sine(f * 4f, t) + 0.6f * Sine(f * 4.012f, t) + 0.3f * Sine(f * 8f, t)) * Env(t, 0.002f, 6f);
+                        break;
+                    case 7: // greyfurt: iki notalı çelesta
+                        s = Celesta(f, t, 4f) + 0.8f * Celesta(f * 1.5f, t - 0.10f, 4f);
+                        break;
+                    case 8: // yaban mersini: buzlu, tiz "blip" ve ışıltı
+                        s = Sine(f * 4f, t) * Env(t, 0.001f, 16f) + 0.5f * Celesta(f * 8f, t - 0.05f, 10f);
+                        break;
+                    default: // bergamot: müzik kutusu dişi
+                        s = MusicBox(f * 2f, t);
+                        break;
+                }
+                // Soğuk cam kavanoz: uzun çınlayan üst tonlar ve ince bir buz hışırtısı
+                hpLp += (hp - hpLp) * 0.6f;
+                s += 0.14f * Sine(f * 4f, t) * Env(t, 0.002f, 4.5f) + 0.07f * Sine(f * 6.01f, t) * Env(t, 0.002f, 7f)
+                     + hpLp * 0.05f * Env(t, 0.003f, 18f);
+                data[i] = s * 0.34f;
+            }
+            Fade(data);
+            return Make("kis_meyve" + fruit, data);
+        }
+
+        /// <summary>Tahta tokmak: kısa, kuru vuruş (sonbahar sesleri için).</summary>
+        private static float Wood(float f, float t, float decay) =>
+            t < 0f ? 0f : (Sine(f, t) + 0.5f * Sine(f * 2.76f, t) * Mathf.Exp(-t * decay * 1.5f)) * Env(t, 0.001f, decay);
+
+        /// <summary>Çelesta benzeri çan (kış sesleri için).</summary>
+        private static float Celesta(float f, float t, float decay) =>
+            t < 0f ? 0f : (Sine(f, t) + 0.35f * Sine(f * 2f, t) * Mathf.Exp(-t * decay * 2f)
+                           + 0.15f * Sine(f * 3.01f, t) * Mathf.Exp(-t * decay * 3f)) * Env(t, 0.001f, decay);
+
+        /// <summary>Müzik kutusu dişi: tiz, temiz, metalik bir vuruş.</summary>
+        private static float MusicBox(float f, float t) =>
+            (Sine(f, t) + 0.25f * Sine(f * 3.0f, t) * Mathf.Exp(-t * 12f) + 0.12f * Sine(f * 5.2f, t) * Mathf.Exp(-t * 25f))
+            * Env(t, 0.0008f, 4.5f);
+
+        /// <summary>
+        /// Sonbahar kapağı: daha tok ve sıcak bir metal kapak; sonunda kuru yaprak hışırtısı gibi
+        /// kısa bir çıtırtı. Vida tıkları yaz kapağıyla aynı zamanlardadır (animasyon onlara uyar).
+        /// </summary>
+        private static AudioClip LidCloseAutumn()
+        {
+            int n = (int)(Rate * 0.7f);
+            var data = new float[n];
+            var rng = new System.Random(31);
+            float lp = 0f, hp = 0f, prev = 0f, crunch = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)Rate;
+                float noise = (float)(rng.NextDouble() * 2 - 1);
+                lp += (noise - lp) * 0.10f;
+                hp = noise - prev; prev = noise;
+                crunch += (hp - crunch) * 0.4f;
+
+                float clink = (Sine(1180f, t) + 0.6f * Sine(1770f, t) + 0.35f * Sine(2650f, t)) * Env(t, 0.001f, 30f) * 0.30f
+                              + hp * Env(t, 0.0005f, 140f) * 0.25f;
+                float ticks = 0f;
+                for (int k = 0; k < LidTicks.Length; k++)
+                {
+                    float tt = t - LidTicks[k];
+                    if (tt >= 0f) ticks += (hp * 0.45f + Sine(1900f - k * 120f, tt) * 0.45f) * Env(tt, 0.0005f, 120f) * 0.7f;
+                }
+                float th = t - LidThunk;
+                float thunk = th >= 0f
+                    ? Sine(150f, th) * Env(th, 0.002f, 18f) * 1.0f + lp * Env(th, 0.001f, 55f) * 1.4f
+                      + Sine(560f, th) * Env(th, 0.001f, 26f) * 0.2f
+                    : 0f;
+                // Kuru yaprak çıtırtısı: kapak oturunca kısa, düzensiz hışırtı
+                float tl = t - (LidThunk + 0.04f);
+                float leaf = tl >= 0f ? crunch * Env(tl, 0.01f, 16f) * (0.6f + 0.4f * Mathf.Sin(2 * Mathf.PI * 37f * tl)) * 0.35f : 0f;
+                data[i] = (clink + ticks + thunk + leaf) * 0.6f;
+            }
+            Fade(data);
+            return Make("kapak_sonbahar", data);
+        }
+
+        /// <summary>
+        /// Kış kapağı: buz gibi parlak bir cam-metal çınlaması, aynı zamanlardaki vida tıkları,
+        /// oturunca üstünde kar tanesi gibi küçük çan ışıltıları.
+        /// </summary>
+        private static AudioClip LidCloseWinter()
+        {
+            int n = (int)(Rate * 1.1f);
+            var data = new float[n];
+            var rng = new System.Random(41);
+            float lp = 0f, hp = 0f, prev = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)Rate;
+                float noise = (float)(rng.NextDouble() * 2 - 1);
+                lp += (noise - lp) * 0.15f;
+                hp = noise - prev; prev = noise;
+
+                float clink = (Sine(2090f, t) + 0.7f * Sine(3140f, t) + 0.5f * Sine(5020f, t)) * Env(t, 0.001f, 14f) * 0.30f
+                              + hp * Env(t, 0.0005f, 120f) * 0.35f;
+                float ticks = 0f;
+                for (int k = 0; k < LidTicks.Length; k++)
+                {
+                    float tt = t - LidTicks[k];
+                    if (tt >= 0f) ticks += (hp * 0.5f + Sine(3400f - k * 150f, tt) * 0.5f) * Env(tt, 0.0005f, 130f) * 0.7f;
+                }
+                float th = t - LidThunk;
+                float thunk = th >= 0f
+                    ? Sine(220f, th) * Env(th, 0.002f, 22f) * 0.8f + lp * Env(th, 0.001f, 70f) * 1.0f
+                      + Sine(1568f, th) * Env(th, 0.001f, 9f) * 0.18f
+                    : 0f;
+                // Kar tanesi ışıltısı: G6, C7, E7 çan tınıları art arda
+                float sparkle = 0f;
+                float[] bells = { 1567.98f, 2093.00f, 2637.02f };
+                for (int k = 0; k < bells.Length; k++)
+                {
+                    float tb = th - 0.04f - k * 0.07f;
+                    if (tb >= 0f) sparkle += Celesta(bells[k], tb, 6f) * 0.12f;
+                }
+                data[i] = (clink + ticks + thunk + sparkle) * 0.6f;
+            }
+            Fade(data);
+            return Make("kapak_kis", data);
+        }
+
         private static float Sine(float f, float t) => Mathf.Sin(2 * Mathf.PI * f * t);
 
         private static float Env(float t, float attack, float decay) =>
@@ -215,8 +486,10 @@ namespace IsikKavanozlari.Game
         /// Vidalı metal kapağın kapanışı: cama değme şıngırtısı, çevrilirken üç vida tıkı
         /// ve sonunda kapağın sıkıca oturduğu tok bir ses.
         /// </summary>
-        private static AudioClip LidClose()
+        private static AudioClip LidClose(int season)
         {
+            if (season == (int)Season.Autumn) return LidCloseAutumn();
+            if (season == (int)Season.Winter) return LidCloseWinter();
             int n = (int)(Rate * 0.6f);
             var data = new float[n];
             var rng = new System.Random(21);

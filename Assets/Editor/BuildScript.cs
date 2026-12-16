@@ -21,20 +21,22 @@ namespace IsikKavanozlari.EditorTools
             AssetDatabase.Refresh();
         }
 
-        /// <summary>Tüm meyveleri tek bir resimde Logs/meyveler.png olarak kaydeder (görsel kontrol için).</summary>
+        /// <summary>Üç mevsimin tüm meyvelerini tek bir resimde Logs/meyveler.png olarak kaydeder (satırlar: yaz, sonbahar, kış).</summary>
         [MenuItem("Işık Kavanozları/Meyve sayfasını kaydet")]
         public static void ExportFruitSheet()
         {
             int n = IsikKavanozlari.Game.Palette.Bugs.Length, cell = 112;
-            var sheet = new Texture2D(cell * 5, cell * 2, TextureFormat.RGBA32, false);
-            var white = new Color[cell * 5 * cell * 2];
+            const int rows = 3;
+            var sheet = new Texture2D(cell * n, cell * rows, TextureFormat.RGBA32, false);
+            var white = new Color[cell * n * cell * rows];
             for (int i = 0; i < white.Length; i++) white[i] = Color.white;
             sheet.SetPixels(white);
-            for (int i = 0; i < n; i++)
+            for (int k = 0; k < n * rows; k++)
             {
-                var tex = IsikKavanozlari.Game.ProceduralArt.Fruit(i).texture;
+                int i = k % n, season = k / n;
+                var tex = IsikKavanozlari.Game.ProceduralArt.Fruit(i, (IsikKavanozlari.Game.Season)season).texture;
                 var px = tex.GetPixels();
-                int ox = (i % 5) * cell, oy = (1 - i / 5) * cell;
+                int ox = i * cell, oy = (rows - 1 - season) * cell;
                 for (int y = 0; y < cell; y++)
                     for (int x = 0; x < cell; x++)
                     {
@@ -54,16 +56,22 @@ namespace IsikKavanozlari.EditorTools
         {
             var type = typeof(IsikKavanozlari.Game.SoundSynth);
             const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
-            var fruit = type.GetMethod("FruitSound", F);
             var lidM = type.GetMethod("LidClose", F);
             var freqs = (float[])type.GetField("Pentatonic", F).GetValue(null);
+            string[] makers = { "FruitSound", "AutumnFruitSound", "WinterFruitSound" };
+            string[] seasonNames = { "yaz", "sonbahar", "kis" };
             Directory.CreateDirectory("Logs/sesler");
-            for (int i = 0; i < freqs.Length; i++)
+            for (int season = 0; season < makers.Length; season++)
             {
-                var clip = (AudioClip)fruit.Invoke(null, new object[] { i, freqs[i] });
-                SaveWav(clip, $"Logs/sesler/{i}_{IsikKavanozlari.Game.Palette.FruitNames[i]}.wav");
+                var fruit = type.GetMethod(makers[season], F);
+                for (int i = 0; i < freqs.Length; i++)
+                {
+                    var clip = (AudioClip)fruit.Invoke(null, new object[] { i, freqs[i] });
+                    string name = IsikKavanozlari.Game.ProceduralArt.SeasonFruitNames[season, i];
+                    SaveWav(clip, $"Logs/sesler/{seasonNames[season]}_{i}_{name}.wav");
+                }
+                SaveWav((AudioClip)lidM.Invoke(null, new object[] { season }), $"Logs/sesler/{seasonNames[season]}_kapak.wav");
             }
-            SaveWav((AudioClip)lidM.Invoke(null, null), "Logs/sesler/kapak.wav");
             SaveWav((AudioClip)type.GetMethod("Music", F).Invoke(null, null), "Logs/sesler/muzik.wav");
             SaveWav((AudioClip)type.GetMethod("Fanfare", F).Invoke(null, null), "Logs/sesler/bolum_bitti.wav");
             SaveWav((AudioClip)type.GetMethod("Opening", F).Invoke(null, null), "Logs/sesler/bolum_acildi.wav");
