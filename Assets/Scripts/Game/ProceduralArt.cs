@@ -202,39 +202,67 @@ namespace IsikKavanozlari.Game
         // ------------------------------------------------------------------ meyveler
 
         /// <summary>
-        /// Her renge ait yazlık meyve (1 birim çap, tam renkli; beyaz tonla çizilir).
-        /// Şekiller birbirinden farklı olduğu için renk körü oyuncular da ayırt edebilir.
-        /// Sıra: çilek, portakal, üzüm, karpuz, limon, kiraz, kivi, şeftali, yaban mersini, armut.
+        /// Mevsime göre meyve adları. Her sütun bir renk yuvasıdır (Palette.Bugs ile aynı sıra):
+        /// renk ve ışıltı aynı kalır, meyve mevsimin meyvesi olur. Şekiller her mevsim içinde
+        /// birbirinden farklıdır, böylece renk körü oyuncular da ayırt edebilir.
         /// </summary>
-        public static Sprite Fruit(int color)
+        public static readonly string[,] SeasonFruitNames =
         {
-            int season = (int)Seasons.Current;
+            { "Çilek", "Portakal", "Üzüm", "Karpuz", "Limon", "Kiraz", "Kivi", "Şeftali", "Yaban mersini", "Armut" },
+            { "Elma", "Balkabağı", "İncir", "Taze ceviz", "Ayva", "Kızılcık", "Zeytin", "Trabzon hurması", "Böğürtlen", "Yeşil üzüm" },
+            { "Nar", "Mandalina", "Kan portakalı", "Avokado", "Muz", "Kuşburnu", "Misket limonu", "Greyfurt", "Yaban mersini", "Bergamot" },
+        };
+
+        /// <summary>
+        /// Rengin o mevsimdeki meyvesi (1 birim çap, tam renkli; beyaz tonla çizilir).
+        /// Yaz: çilek, portakal, üzüm, karpuz, limon, kiraz, kivi, şeftali, yaban mersini, armut.
+        /// Sonbahar: elma, balkabağı, incir, taze ceviz, ayva, kızılcık, zeytin, hurma, böğürtlen, yeşil üzüm.
+        /// Kış: nar, mandalina, kan portakalı, avokado, muz, kuşburnu, misket limonu, greyfurt, yaban mersini, bergamot.
+        /// </summary>
+        public static Sprite Fruit(int color) => Fruit(color, Seasons.Current);
+
+        public static Sprite Fruit(int color, Season seasonValue)
+        {
+            int season = (int)seasonValue;
             if (fruits == null) fruits = new Sprite[3, Palette.Bugs.Length];
             int i = color % Palette.Bugs.Length;
             if (fruits[season, i]) return fruits[season, i];
             var p = new FruitPainter(112);
-            // Mevsimlik meyveler: aynı renk, mevsime uygun meyve (sonbaharda elma ve nar, kışın nar, mandalina ve greyfurt)
-            int kind = i;
-            if (season == (int)Season.Autumn && i == 0) kind = 100;      // elma
-            else if ((season == (int)Season.Autumn && i == 5) || (season == (int)Season.Winter && i == 0)) kind = 101; // nar
-            else if (season == (int)Season.Winter && i == 1) kind = 102; // mandalina
-            else if (season == (int)Season.Winter && i == 7) kind = 103; // greyfurt
-            switch (kind)
+            switch (season * 10 + i)
             {
-                case 100: Apple(p); break;
-                case 101: Pomegranate(p); break;
-                case 102: Mandarin(p); break;
-                case 103: Grapefruit(p); break;
+                // yaz
                 case 0: Strawberry(p); break;
                 case 1: Orange(p); break;
-                case 2: Grapes(p); break;
+                case 2: Grapes(p, Palette.Bugs[2]); break;
                 case 3: Watermelon(p); break;
                 case 4: Lemon(p); break;
                 case 5: Cherries(p); break;
                 case 6: Kiwi(p); break;
                 case 7: Peach(p); break;
                 case 8: Blueberry(p); break;
-                default: Pear(p); break;
+                case 9: Pear(p); break;
+                // sonbahar
+                case 10: Apple(p); break;
+                case 11: Pumpkin(p); break;
+                case 12: Fig(p); break;
+                case 13: Walnut(p); break;
+                case 14: Quince(p); break;
+                case 15: Cornel(p); break;
+                case 16: Olives(p); break;
+                case 17: Persimmon(p); break;
+                case 18: Blackberry(p); break;
+                case 19: Grapes(p, new Color(0.72f, 0.82f, 0.30f)); break;
+                // kış
+                case 20: Pomegranate(p); break;
+                case 21: Mandarin(p); break;
+                case 22: BloodOrange(p); break;
+                case 23: Avocado(p); break;
+                case 24: Banana(p); break;
+                case 25: Rosehip(p); break;
+                case 26: Lime(p); break;
+                case 27: Grapefruit(p); break;
+                case 28: Blueberry(p); break;
+                default: Bergamot(p); break;
             }
             fruits[season, i] = p.ToSprite();
             return fruits[season, i];
@@ -243,16 +271,8 @@ namespace IsikKavanozlari.Game
         private static Sprite[,] fruits;
 
         /// <summary>Mevsimine göre meyvenin adı (bahçe ve ipuçları için).</summary>
-        public static string FruitName(int color)
-        {
-            int i = color % Palette.Bugs.Length;
-            var season = Seasons.Current;
-            if (season == Season.Autumn && i == 0) return "Elma";
-            if ((season == Season.Autumn && i == 5) || (season == Season.Winter && i == 0)) return "Nar";
-            if (season == Season.Winter && i == 1) return "Mandalina";
-            if (season == Season.Winter && i == 7) return "Greyfurt";
-            return Palette.FruitNames[i];
-        }
+        public static string FruitName(int color) =>
+            SeasonFruitNames[(int)Seasons.Current, color % Palette.Bugs.Length];
 
         private static void Apple(FruitPainter p)
         {
@@ -266,17 +286,19 @@ namespace IsikKavanozlari.Game
             p.Highlight(body, -0.16f, 0.06f, 0.08f, 0.06f);
         }
 
+        private static readonly Color PomColor = new Color(0.82f, 0.10f, 0.20f);
+
         private static void Pomegranate(FruitPainter p)
         {
             System.Func<float, float, float> body = (u, v) => Circle(u, v, 0f, -0.06f, 0.36f);
             // Taç (çiçek kalıntısı)
-            p.Body((u, v) => Mathf.Max(Box(u, v - 0.32f, 0.10f, 0.08f), -Circle(u, v, 0f, 0.43f, 0.05f)), Palette.Bugs[5] * 0.85f);
+            p.Body((u, v) => Mathf.Max(Box(u, v - 0.32f, 0.10f, 0.08f), -Circle(u, v, 0f, 0.43f, 0.05f)), PomColor * 0.85f);
             for (int k = -1; k <= 1; k++)
             {
                 float x = k * 0.07f;
-                p.Body((u, v) => Ellipse(u, v, x, 0.40f, 0.035f, 0.05f, k * 0.4f), Palette.Bugs[5] * 0.85f);
+                p.Body((u, v) => Ellipse(u, v, x, 0.40f, 0.035f, 0.05f, k * 0.4f), PomColor * 0.85f);
             }
-            p.Body(body, Palette.Bugs[5]);
+            p.Body(body, PomColor);
             p.FillClipped(body, (u, v) => Circle(u, v, 0.14f, -0.18f, 0.24f), new Color(1f, 0.55f, 0.35f, 0.22f));
             p.Highlight(body, -0.15f, 0.07f, 0.09f, 0.06f);
         }
@@ -314,6 +336,316 @@ namespace IsikKavanozlari.Game
             }
             p.Fill((u, v) => Circle(u, v, 0f, 0f, 0.035f), new Color(1f, 0.93f, 0.86f));
             p.Highlight(rind, -0.16f, 0.12f, 0.08f, 0.04f);
+        }
+
+        // ---------------------------------------------------------- sonbahar meyveleri
+
+        private static void Pumpkin(FruitPainter p)
+        {
+            // Dilimli, basık balkabağı: yan yana üç oval dilim, kıvrık sap
+            var c = Palette.Bugs[1];
+            System.Func<float, float, float> side = (u, v) =>
+                Mathf.Min(Ellipse(u, v, -0.17f, -0.08f, 0.22f, 0.27f), Ellipse(u, v, 0.17f, -0.08f, 0.22f, 0.27f));
+            System.Func<float, float, float> mid = (u, v) => Ellipse(u, v, 0f, -0.08f, 0.21f, 0.30f);
+            System.Func<float, float, float> body = (u, v) => Mathf.Min(side(u, v), mid(u, v));
+            p.Fill((u, v) => Segment(u, v, 0f, 0.18f, 0.05f, 0.33f, 0.04f), new Color(0.40f, 0.42f, 0.18f));
+            p.Fill((u, v) => Segment(u, v, 0.05f, 0.33f, 0.13f, 0.36f, 0.025f), new Color(0.40f, 0.42f, 0.18f));
+            p.Body(side, c * 0.9f);
+            p.Body(mid, c);
+            p.FillClipped(body, (u, v) => Circle(u, v, 0.14f, -0.22f, 0.22f), new Color(0.85f, 0.30f, 0.02f, 0.25f));
+            LeafAt(p, -0.17f, 0.26f, 2.6f, 0.11f);
+            p.Highlight(mid, -0.07f, 0.04f, 0.04f, 0.10f);
+        }
+
+        private static void Fig(FruitPainter p)
+        {
+            // Damla biçimli mor incir, kısa sap, açık renkli çizgiler
+            var c = Palette.Bugs[2];
+            System.Func<float, float, float> body = (u, v) =>
+                SmoothMin(Circle(u, v, 0f, -0.12f, 0.30f), Circle(u, v, 0f, 0.18f, 0.08f), 0.20f);
+            p.Body(body, c);
+            for (int k = -2; k <= 2; k++)
+            {
+                float x = k * 0.09f;
+                p.FillClipped(body, (u, v) => Mathf.Abs(u - x * (0.35f - v) / 0.35f) - 0.006f,
+                              new Color(0.80f, 0.60f, 0.85f, 0.35f));
+            }
+            p.FillClipped(body, (u, v) => Circle(u, v, 0.12f, -0.25f, 0.18f), new Color(0.30f, 0.08f, 0.35f, 0.25f));
+            p.Fill((u, v) => Segment(u, v, 0f, 0.24f, 0.04f, 0.40f, 0.03f), new Color(0.42f, 0.48f, 0.20f));
+            p.Highlight(body, -0.13f, -0.02f, 0.06f, 0.09f);
+        }
+
+        private static void Walnut(FruitPainter p)
+        {
+            // Taze ceviz: yeşil kabuk, bir yanı çatlamış, içinden kahverengi ceviz görünüyor
+            var c = Palette.Bugs[3];
+            System.Func<float, float, float> husk = (u, v) => Circle(u, v, 0f, -0.04f, 0.38f);
+            System.Func<float, float, float> crack = (u, v) => Ellipse(u, v, 0.14f, 0.06f, 0.17f, 0.21f, -0.5f);
+            p.Body(husk, c);
+            var rnd = new System.Random(11);
+            for (int k = 0; k < 18; k++)
+            {
+                float a = (float)rnd.NextDouble() * 6.283f, r = (float)rnd.NextDouble() * 0.32f;
+                float sx = Mathf.Cos(a) * r, sy = -0.04f + Mathf.Sin(a) * r;
+                p.FillClipped(husk, (u, v) => Circle(u, v, sx, sy, 0.012f), new Color(0.75f, 0.90f, 0.55f, 0.7f));
+            }
+            p.Fill(crack, new Color(0.20f, 0.40f, 0.15f));
+            System.Func<float, float, float> nut = (u, v) => Ellipse(u, v, 0.14f, 0.06f, 0.14f, 0.18f, -0.5f);
+            p.Body(nut, new Color(0.66f, 0.47f, 0.28f));
+            p.FillClipped(nut, (u, v) => Segment(u, v, 0.05f, -0.07f, 0.23f, 0.19f, 0.007f), new Color(0.40f, 0.26f, 0.12f, 0.9f));
+            for (int k = 0; k < 4; k++)
+            {
+                float y = -0.04f + k * 0.07f;
+                p.FillClipped(nut, (u, v) => Ellipse(u, v, 0.06f + k * 0.04f, y, 0.04f, 0.008f, 0.6f), new Color(0.45f, 0.30f, 0.14f, 0.7f));
+            }
+            LeafAt(p, -0.12f, 0.34f, 2.5f, 0.13f);
+            p.Highlight(husk, -0.18f, 0.02f, 0.06f, 0.08f);
+        }
+
+        private static void Quince(FruitPainter p)
+        {
+            // Ayva: tümsekli, armutla elma arası sarı meyve, hafif tüylü lekeler, büyük yaprak
+            var c = Palette.Bugs[4];
+            System.Func<float, float, float> body = (u, v) =>
+                SmoothMin(SmoothMin(Circle(u, v, -0.06f, -0.12f, 0.29f), Circle(u, v, 0.08f, -0.10f, 0.28f), 0.10f),
+                          Circle(u, v, 0f, 0.12f, 0.19f), 0.14f);
+            p.Body(body, c);
+            p.FillClipped(body, (u, v) => Circle(u, v, -0.10f, 0.05f, 0.16f), new Color(1f, 1f, 0.92f, 0.22f));
+            p.FillClipped(body, (u, v) => Circle(u, v, 0.15f, -0.24f, 0.16f), new Color(0.85f, 0.60f, 0.10f, 0.30f));
+            p.Fill((u, v) => Segment(u, v, 0f, 0.27f, -0.02f, 0.40f, 0.022f), Stem);
+            LeafAt(p, 0.16f, 0.40f, 0.25f, 0.17f);
+            p.Highlight(body, -0.14f, -0.06f, 0.06f, 0.09f);
+        }
+
+        private static void Cornel(FruitPainter p)
+        {
+            // Kızılcık: tek saptan sarkan üç uzun, parlak kırmızı tane
+            var c = Palette.Bugs[5];
+            var pos = new[] { new Vector2(-0.20f, -0.12f), new Vector2(0.02f, -0.22f), new Vector2(0.22f, -0.10f) };
+            foreach (var q in pos)
+            {
+                var b = q;
+                p.Fill((u, v) => Segment(u, v, b.x, b.y + 0.12f, 0.02f, 0.34f, 0.013f), Stem);
+            }
+            LeafAt(p, -0.10f, 0.36f, 2.9f, 0.13f);
+            LeafAt(p, 0.13f, 0.37f, 0.3f, 0.12f);
+            foreach (var q in pos)
+            {
+                var b = q;
+                float ang = -b.x * 1.2f + 1.5708f;
+                System.Func<float, float, float> berry = (u, v) => Ellipse(u, v, b.x, b.y, 0.11f, 0.16f, ang - 1.5708f);
+                p.Body(berry, c);
+                p.Highlight(berry, b.x - 0.04f, b.y + 0.05f, 0.025f, 0.05f);
+            }
+        }
+
+        private static void Olives(FruitPainter p)
+        {
+            // Zeytin dalı: ince gümüşi yapraklar ve iki yeşil zeytin
+            var c = Palette.Bugs[6];
+            p.Fill((u, v) => Segment(u, v, -0.38f, 0.30f, 0.38f, 0.18f, 0.016f), Stem);
+            var silver = new Color(0.55f, 0.66f, 0.50f);
+            p.Body((u, v) => Ellipse(u, v, -0.20f, 0.36f, 0.16f, 0.04f, 0.35f), silver);
+            p.Body((u, v) => Ellipse(u, v, 0.20f, 0.30f, 0.17f, 0.04f, 0.25f), silver);
+            p.Body((u, v) => Ellipse(u, v, 0.30f, 0.10f, 0.14f, 0.035f, -0.6f), silver);
+            p.Fill((u, v) => Segment(u, v, -0.14f, 0.28f, -0.12f, 0.12f, 0.012f), Stem);
+            p.Fill((u, v) => Segment(u, v, 0.08f, 0.24f, 0.12f, 0.06f, 0.012f), Stem);
+            System.Func<float, float, float> a = (u, v) => Ellipse(u, v, -0.13f, -0.08f, 0.14f, 0.20f, 0.15f);
+            System.Func<float, float, float> b = (u, v) => Ellipse(u, v, 0.13f, -0.16f, 0.14f, 0.20f, -0.2f);
+            p.Body(a, c);
+            p.Body(b, c * 0.92f);
+            p.Highlight(a, -0.17f, -0.02f, 0.03f, 0.06f);
+            p.Highlight(b, 0.09f, -0.10f, 0.03f, 0.06f);
+        }
+
+        private static void Persimmon(FruitPainter p)
+        {
+            // Trabzon hurması: basık, köşeli yuvarlak turuncu meyve, dört yapraklı yeşil çanak
+            var c = Color.Lerp(Palette.Bugs[7], Palette.Bugs[1], 0.45f);
+            System.Func<float, float, float> body = (u, v) =>
+            {
+                float x = u / 0.40f, y = (v + 0.07f) / 0.33f;
+                float r = Mathf.Pow(Mathf.Pow(Mathf.Abs(x), 2.6f) + Mathf.Pow(Mathf.Abs(y), 2.6f), 1f / 2.6f);
+                return (r - 1f) * 0.33f;
+            };
+            p.Body(body, c);
+            p.FillClipped(body, (u, v) => Circle(u, v, 0.16f, -0.22f, 0.22f), new Color(0.90f, 0.35f, 0.10f, 0.25f));
+            var calyx = new Color(0.38f, 0.48f, 0.20f);
+            for (int k = 0; k < 4; k++)
+            {
+                float a = k * 1.5708f + 0.5f;
+                float cx = Mathf.Cos(a) * 0.08f, cy = 0.24f + Mathf.Sin(a) * 0.035f;
+                p.Body((u, v) => Ellipse(u, v, cx, cy, 0.09f, 0.045f, a), calyx);
+            }
+            p.Fill((u, v) => Segment(u, v, 0f, 0.24f, 0.01f, 0.33f, 0.02f), Stem);
+            p.Highlight(body, -0.18f, 0.02f, 0.08f, 0.05f);
+        }
+
+        private static void Blackberry(FruitPainter p)
+        {
+            // Böğürtlen: koyu, küçük boncuklardan oluşan oval meyve; üstte yeşil çanak
+            var c = new Color(0.26f, 0.24f, 0.62f);
+            System.Func<float, float, float> body = (u, v) => Ellipse(u, v, 0f, -0.08f, 0.28f, 0.34f);
+            p.Body(body, c * 0.8f);
+            for (int r = 0; r < 6; r++)
+                for (int k = -3; k <= 3; k++)
+                {
+                    float sx = k * 0.105f + (r % 2) * 0.052f, sy = 0.18f - r * 0.098f;
+                    if (Ellipse(sx, sy, 0f, -0.08f, 0.30f, 0.36f) > 0f) continue;
+                    System.Func<float, float, float> d = (u, v) => Circle(u, v, sx, sy, 0.062f);
+                    p.FillClipped(body, d, c * 0.7f);
+                    p.FillClipped(body, (u, v) => Circle(u, v, sx - 0.006f, sy + 0.006f, 0.05f), c);
+                    p.FillClipped(body, (u, v) => Circle(u, v, sx - 0.02f, sy + 0.022f, 0.016f), new Color(0.80f, 0.85f, 1f, 0.8f));
+                }
+            for (int k = 0; k < 5; k++)
+            {
+                float a = Mathf.Deg2Rad * (200f + k * 35f);
+                LeafAt(p, Mathf.Cos(a) * 0.10f, 0.29f + Mathf.Sin(a) * 0.04f, a, 0.09f);
+            }
+            p.Fill((u, v) => Segment(u, v, 0f, 0.28f, 0.03f, 0.43f, 0.02f), Leaf);
+        }
+
+        // -------------------------------------------------------------- kış meyveleri
+
+        private static void BloodOrange(FruitPainter p)
+        {
+            // Kan portakalı: bütün portakal, önünden bir dilim kesilmiş; içi koyu kızıl-mor
+            var rindColor = new Color(0.95f, 0.45f, 0.15f);
+            var flesh = Color.Lerp(Palette.Bugs[2], new Color(0.75f, 0.08f, 0.20f), 0.55f);
+            System.Func<float, float, float> body = (u, v) => Circle(u, v, 0f, -0.02f, 0.38f);
+            p.Body(body, rindColor);
+            var rnd = new System.Random(9);
+            for (int k = 0; k < 30; k++)
+            {
+                float a = (float)rnd.NextDouble() * 6.283f, r = (float)rnd.NextDouble() * 0.33f;
+                float sx = Mathf.Cos(a) * r, sy = -0.02f + Mathf.Sin(a) * r;
+                p.FillClipped(body, (u, v) => Circle(u, v, sx, sy, 0.008f), new Color(0.75f, 0.30f, 0.10f, 0.6f));
+            }
+            p.FillClipped(body, (u, v) => Circle(u, v, 0.18f, -0.20f, 0.22f), new Color(0.75f, 0.10f, 0.15f, 0.35f));
+            // Kesilmiş dilim: sağ alt çeyrek
+            System.Func<float, float, float> wedge = (u, v) => Mathf.Max(Circle(u, v, 0f, -0.02f, 0.38f), Mathf.Max(-u, v + 0.02f));
+            p.Fill(wedge, new Color(0.98f, 0.92f, 0.85f));
+            System.Func<float, float, float> inner = (u, v) => Mathf.Max(Circle(u, v, 0f, -0.02f, 0.33f), Mathf.Max(0.025f - u, v + 0.045f));
+            p.Fill(inner, flesh);
+            for (int k = 1; k < 3; k++)
+            {
+                float a = -k * 1.5708f / 3f;
+                float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+                p.FillClipped(inner, (u, v) => Segment(u, v, 0f, -0.02f, ca * 0.4f, -0.02f + sa * 0.4f, 0.007f), new Color(1f, 0.85f, 0.85f, 0.8f));
+            }
+            p.Fill((u, v) => Segment(u, v, 0f, 0.33f, 0.01f, 0.40f, 0.02f), Stem);
+            LeafAt(p, -0.12f, 0.40f, 2.75f, 0.12f);
+            p.Highlight(body, -0.16f, 0.12f, 0.09f, 0.05f);
+        }
+
+        private static void Avocado(FruitPainter p)
+        {
+            // Yarım avokado: koyu yeşil kabuk, açık sarı-yeşil iç, kahverengi çekirdek
+            System.Func<float, float, float> skin = (u, v) =>
+                SmoothMin(Circle(u, v, 0f, -0.13f, 0.30f), Circle(u, v, 0f, 0.17f, 0.17f), 0.16f);
+            p.Body(skin, new Color(0.18f, 0.38f, 0.14f));
+            System.Func<float, float, float> flesh = (u, v) => skin(u, v) + 0.035f;
+            p.Fill(flesh, new Color(0.86f, 0.92f, 0.52f));
+            p.FillClipped(flesh, (u, v) => flesh(u, v) + 0.05f, new Color(1f, 0.97f, 0.65f, 0.6f));
+            System.Func<float, float, float> pit = (u, v) => Circle(u, v, 0f, -0.12f, 0.14f);
+            p.Body(pit, new Color(0.55f, 0.33f, 0.18f));
+            p.Highlight(pit, -0.05f, -0.07f, 0.04f, 0.025f);
+        }
+
+        private static void Banana(FruitPainter p)
+        {
+            // Muz: aşağı doğru kavisli sarı hilal, uçları kahverengi
+            var c = Palette.Bugs[4];
+            const float cx = 0f, cy = 0.42f, R = 0.62f;
+            System.Func<float, float, float> body = (u, v) =>
+            {
+                float dx = u - cx, dy = v - cy;
+                float a = Mathf.Atan2(dy, dx) + 1.5708f; // altta 0
+                float t = Mathf.Clamp(a / 0.82f, -1f, 1f);
+                float aa = t * 0.82f - 1.5708f;
+                float px = cx + Mathf.Cos(aa) * R, py = cy + Mathf.Sin(aa) * R;
+                float w = 0.13f * Mathf.Sqrt(Mathf.Max(0f, 1f - t * t * 0.85f)) + 0.012f;
+                return Mathf.Sqrt((u - px) * (u - px) + (v - py) * (v - py)) - w;
+            };
+            p.Body(body, c);
+            p.FillClipped(body, (u, v) => Mathf.Abs(Mathf.Sqrt((u - cx) * (u - cx) + (v - cy) * (v - cy)) - (R + 0.03f)) - 0.008f,
+                          new Color(0.85f, 0.65f, 0.10f, 0.6f));
+            float a0 = -1.5708f - 0.82f, a1 = -1.5708f + 0.82f;
+            float lx = cx + Mathf.Cos(a0) * R, ly = cy + Mathf.Sin(a0) * R;
+            float rx = cx + Mathf.Cos(a1) * R, ry = cy + Mathf.Sin(a1) * R;
+            p.Fill((u, v) => Segment(u, v, rx, ry, rx + 0.06f, ry + 0.09f, 0.028f), new Color(0.45f, 0.40f, 0.18f));
+            p.Fill((u, v) => Circle(u, v, lx, ly, 0.022f), new Color(0.30f, 0.22f, 0.12f));
+            p.Highlight(body, 0f, -0.15f, 0.12f, 0.025f);
+        }
+
+        private static void Rosehip(FruitPainter p)
+        {
+            // Kuşburnu: iki parlak kırmızı oval, uçlarında koyu taç püskülleri
+            var c = Palette.Bugs[5];
+            var pos = new[] { new Vector2(-0.14f, -0.06f), new Vector2(0.16f, -0.12f) };
+            p.Fill((u, v) => Segment(u, v, -0.14f, 0.16f, 0.0f, 0.40f, 0.014f), Stem);
+            p.Fill((u, v) => Segment(u, v, 0.16f, 0.10f, 0.0f, 0.40f, 0.014f), Stem);
+            for (int i = 0; i < pos.Length; i++)
+            {
+                var b = pos[i];
+                float ang = i == 0 ? 0.25f : -0.25f;
+                System.Func<float, float, float> hip = (u, v) => Ellipse(u, v, b.x, b.y, 0.14f, 0.20f, ang);
+                p.Body(hip, c);
+                float bx = b.x - Mathf.Sin(ang) * -0.2f, by = b.y - 0.21f;
+                for (int k = -1; k <= 1; k++)
+                    p.Fill((u, v) => Segment(u, v, bx, by + 0.02f, bx + k * 0.05f, by - 0.05f, 0.012f), new Color(0.25f, 0.15f, 0.10f));
+                p.Highlight(hip, b.x - 0.05f, b.y + 0.07f, 0.03f, 0.06f);
+            }
+            LeafAt(p, 0.12f, 0.36f, 0.4f, 0.12f);
+        }
+
+        private static void Lime(FruitPainter p)
+        {
+            // Misket limonu: küçük, yuvarlağa yakın koyu yeşil narenciye, gözenekli; yanında bir dilim
+            var c = Palette.Bugs[6] * 0.9f;
+            System.Func<float, float, float> body = (u, v) =>
+                SmoothMin(Ellipse(u, v, -0.06f, 0.02f, 0.31f, 0.27f, 0.2f), Circle(u, v, 0.24f, 0.10f, 0.03f), 0.08f);
+            p.Body(body, c);
+            var rnd = new System.Random(3);
+            for (int k = 0; k < 30; k++)
+            {
+                float a = (float)rnd.NextDouble() * 6.283f, r = (float)rnd.NextDouble() * 0.25f;
+                float sx = -0.06f + Mathf.Cos(a) * r, sy = 0.02f + Mathf.Sin(a) * r * 0.85f;
+                p.FillClipped(body, (u, v) => Circle(u, v, sx, sy, 0.008f), new Color(0.30f, 0.48f, 0.08f, 0.7f));
+            }
+            p.Highlight(body, -0.18f, 0.12f, 0.08f, 0.04f);
+            // Dilim (önde, sağ altta)
+            System.Func<float, float, float> slice = (u, v) => Circle(u, v, 0.18f, -0.22f, 0.19f);
+            p.Body(slice, c);
+            p.Fill((u, v) => Circle(u, v, 0.18f, -0.22f, 0.155f), new Color(0.92f, 0.97f, 0.75f));
+            p.Fill((u, v) => Circle(u, v, 0.18f, -0.22f, 0.14f), new Color(0.70f, 0.88f, 0.35f));
+            for (int k = 0; k < 8; k++)
+            {
+                float a = k * 6.283f / 8f;
+                float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+                p.Fill((u, v) => Segment(u, v, 0.18f, -0.22f, 0.18f + ca * 0.14f, -0.22f + sa * 0.14f, 0.006f), new Color(0.92f, 0.97f, 0.75f));
+            }
+        }
+
+        private static void Bergamot(FruitPainter p)
+        {
+            // Bergamot: üstü hafif boyunlu, alt ucu sivri, sarı-yeşil, pütürlü kabuklu narenciye
+            var c = Palette.Bugs[9];
+            System.Func<float, float, float> body = (u, v) =>
+                SmoothMin(SmoothMin(Circle(u, v, 0f, -0.06f, 0.32f), Circle(u, v, 0f, 0.22f, 0.10f), 0.14f),
+                          Circle(u, v, 0f, -0.39f, 0.03f), 0.10f);
+            p.Body(body, c);
+            var rnd = new System.Random(13);
+            for (int k = 0; k < 40; k++)
+            {
+                float a = (float)rnd.NextDouble() * 6.283f, r = (float)rnd.NextDouble() * 0.28f;
+                float sx = Mathf.Cos(a) * r, sy = -0.06f + Mathf.Sin(a) * r;
+                p.FillClipped(body, (u, v) => Circle(u, v, sx, sy, 0.010f), new Color(0.60f, 0.66f, 0.15f, 0.55f));
+            }
+            p.Fill((u, v) => Segment(u, v, 0f, 0.31f, 0.02f, 0.40f, 0.02f), Stem);
+            LeafAt(p, 0.14f, 0.38f, 0.3f, 0.13f);
+            LeafAt(p, -0.13f, 0.37f, 2.8f, 0.11f);
+            p.Highlight(body, -0.14f, 0.04f, 0.07f, 0.09f);
         }
 
         private static float Box(float u, float v, float hx, float hy)
@@ -397,7 +729,7 @@ namespace IsikKavanozlari.Game
             p.Highlight(body, -0.14f, 0.10f, 0.10f, 0.06f);
         }
 
-        private static void Grapes(FruitPainter p)
+        private static void Grapes(FruitPainter p, Color color)
         {
             p.Fill((u, v) => Segment(u, v, 0f, 0.22f, 0.03f, 0.44f, 0.022f), Stem);
             LeafAt(p, 0.14f, 0.38f, 0.5f, 0.12f);
@@ -411,7 +743,7 @@ namespace IsikKavanozlari.Game
             {
                 var c = g;
                 System.Func<float, float, float> grape = (u, v) => Circle(u, v, c.x, c.y, 0.135f);
-                p.Body(grape, Palette.Bugs[2]);
+                p.Body(grape, color);
                 p.Highlight(grape, c.x - 0.05f, c.y + 0.05f, 0.035f, 0.025f);
             }
         }
