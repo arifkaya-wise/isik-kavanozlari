@@ -121,6 +121,43 @@ namespace IsikKavanozlari.EditorTools
             if (Application.isBatchMode) EditorApplication.Exit(0);
         }
 
+        // Geçici test paket adı. Yayından önce kalıcı ad seçilince değiştirilecek.
+        const string AndroidTestId = "com.arifkaya.isikkavanozlari.test";
+
+        /// <summary>Telefona elle kurmak için Builds/Android/IsikKavanozlari.apk üretir (Unity'nin hata ayıklama anahtarıyla imzalı).</summary>
+        [MenuItem("Işık Kavanozları/Android için derle (APK)")]
+        public static void BuildAndroid()
+        {
+            EnsureScene();
+            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
+            PlayerSettings.productName = "Işık Kavanozları";
+            PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android, AndroidTestId);
+            PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
+            PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+            PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
+            PlayerSettings.Android.targetSdkVersion = (AndroidSdkVersions)36;
+            // Oyun dikey tasarlandı: telefon yatırılınca dönmesin
+            PlayerSettings.defaultInterfaceOrientation = UIOrientation.Portrait;
+            PlayerSettings.allowedAutorotateToPortrait = true;
+            PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
+            PlayerSettings.allowedAutorotateToLandscapeLeft = false;
+            PlayerSettings.allowedAutorotateToLandscapeRight = false;
+            EditorUserBuildSettings.buildAppBundle = false;
+
+            Directory.CreateDirectory("Builds/Android");
+            var options = new BuildPlayerOptions
+            {
+                scenes = new[] { ScenePath },
+                locationPathName = "Builds/Android/IsikKavanozlari.apk",
+                target = BuildTarget.Android,
+                options = BuildOptions.None
+            };
+            var report = BuildPipeline.BuildPlayer(options);
+            Debug.Log("BUILD RESULT: " + report.summary.result + " size=" + report.summary.totalSize);
+            if (Application.isBatchMode)
+                EditorApplication.Exit(report.summary.result == BuildResult.Succeeded ? 0 : 1);
+        }
+
         [MenuItem("Işık Kavanozları/Windows için derle")]
         public static void BuildWindows()
         {
